@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}{{ heading }}{% endblock %}
+{% block main %}
+  {% if mine is not none %}
+  <div class="eyebrow">balimedia</div><h1 class="page">{{ heading }}</h1>
+  <div class="row-head">
+    <div><div class="eyebrow">friss a trackereken</div><h2>Elérhető</h2></div>
+    {% if filterable %}{% include "tracker_tabs.html" %}{% else %}<span></span>{% endif %}
+    <span></span>
+  </div>
+  {% else %}
+  <div class="row-head page-head">
+    <div><div class="eyebrow">balimedia</div><h1 class="page">{{ heading }}</h1></div>
+    {% if filterable %}{% include "tracker_tabs.html" %}{% else %}<span></span>{% endif %}
+    <span></span>
+  </div>
+  {% endif %}
+  {% if titles %}<div class="grid">{% for t in titles %}{% include "card.html" %}{% endfor %}</div>
+  {% else %}<div class="empty">nincs találat</div>{% endif %}
+  {% if mine is not none %}{% include "mymedia.html" %}{% endif %}
+{% endblock %}

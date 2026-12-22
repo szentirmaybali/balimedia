@@ -1,0 +1,56 @@
+OOBAH.Scams.for.a.Better.Tomorrow.S01.1080p.AMZN.WEB-DL.DDP5.1.H.264-RAWR
+
+=====
+General
+Container......: Matroska
+Duration.......: 32 min 42 s
+Size...........: 2.33 GiB
+
+Video
+Codec..........: AVC High@L4
+Type...........: Progressive
+Resolution.....: 1920x1080
+Bit rate.......: 10000kb/s
+Frame rate.....: 23.976 FPS
+
+Audio
+Format.........: E-AC-3 (Enhanced AC-3)
+Codec..........: A_EAC3
+Channels.......: 6 channels
+Bit rate.......: 640kb/s
+Language.......: English (US)
+
+Subtitles
+Language.......: English (US)
+Language.......: English (US)
+Language.......: English (US)
+Language.......: Bulgarian (BG)
+Language.......: Czech (CZ)
+Language.......: Danish (DK)
+Language.......: German (DE)
+Language.......: Greek (GR)
+Language.......: Spanish (Latin America)
+Language.......: Spanish (ES)
+Language.......: Estonian (EE)
+Language.......: Finnish (FI)
+Language.......: French (FR)
+Language.......: Hebrew (IL)
+Language.......: Croatian (HR)
+Language.......: Hungarian (HU)
+Language.......: Italian (IT)
+Language.......: Japanese (JP)
+Language.......: Lithuanian (LT)
+Language.......: Latvian (LV)
+Language.......: Macedonian (MK)
+Language.......: Norwegian Bokmal (NO)
+Language.......: Dutch (NL)
+Language.......: Polish (PL)
+Language.......: Portuguese (BR)
+Language.......: Portuguese (PT)
+Language.......: Romanian (RO)
+Language.......: Russian (RU)
+Language.......: Slovenian (SI)
+Language.......: Serbian (RS)
+Language.......: Swedish (SE)
+Language.......: Turkish (TR)
+Language.......: Ukrainian (UA)

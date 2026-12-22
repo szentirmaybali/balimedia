@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}{{ t.title }}{% endblock %}
+{% block main %}
+<section class="hero" {% if t.fanart %}style="background-image:url('{{ t.fanart }}')"{% endif %}>
+  <div class="hero-in">
+    {% if t.poster %}<img class="poster" src="{{ t.poster }}" alt="" onerror="this.remove()">{% endif %}
+    <div>
+      {% include "detail_actions.html" %}
+      <h1>{{ t.title }} {% if t.year %}<span>({{ t.year }})</span>{% endif %}</h1>
+      <div class="facts">
+        <span>{{ "film" if t.kind == "movie" else "sorozat" }}</span>
+        {% if t.runtime %}<span>{{ t.runtime }} perc</span>{% endif %}
+        {% if t.seasons %}<span>{{ t.seasons }} évad</span>{% endif %}
+        {% if t.rating %}<span>★ {{ t.rating }}</span>{% endif %}
+      </div>
+      <div class="genres">{% for g in t.genres %}<span>{{ g }}</span>{% endfor %}</div>
+    </div>
+  </div>
+</section>
+<div class="body">
+  <div>
+    <div class="eyebrow">leírás</div><h2>Történet</h2>
+    <p>{{ t.overview or "Nincs leírás." }}</p>
+    {% if disk %}
+    <div class="eyebrow" style="margin-top:2.2rem">a lemezen</div><h2>{{ "A fájl" if t.kind == "movie" else "A fájlok" }}</h2>
+    {% if t.kind == "movie" %}
+      {% set f = disk.file %}
+      {% if f %}
+      <div class="facts-grid">
+        <div><span>minőség</span><b class="q{{ f.res }}">{{ f.quality }}</b></div>
+        <div><span>méret</span><b>{{ "%.1f GB"|format(f.size / 1e9) }}</b></div>
+        <div><span>videó</span><b>{{ f.video or "—" }}</b></div>
+        <div><span>hang</span><b>{{ f.audio or "—" }}</b></div>
+        <div><span>felirat</span><b>{{ f.subs or "—" }}</b></div>
+        <div><span>forrás</span><b>{% for tr in sources %}<span class="chip trk">{{ tr|short }}</span> {{ tr }}{% else %}ismeretlen{% endfor %}</b></div>
+        <div class="wide"><span>kiadás</span><b class="mono">{{ f.release or "—" }}</b></div>
+        <div class="wide"><span>mappa</span><b class="mono">{{ disk.path }}</b></div>
+      </div>
+      {% else %}<div class="empty">még nincs fájl a lemezen</div>{% endif %}
+    {% else %}
+      {% set sm = disk.summary %}
+      <div class="facts-grid">
+        <div><span>részek</span><b>{{ sm.have }} / {{ sm.total }} megvan</b></div>
+        <div><span>méret</span><b>{{ "%.1f GB"|format(sm.size / 1e9) }}</b></div>
+        <div><span>minőség</span><b>{{ sm.qualities|join(", ") or "—" }}</b></div>
+        <div><span>videó</span><b>{{ sm.video|join(" / ") or "—" }}</b></div>
+        <div><span>hang</span><b>{{ sm.audio|join(" / ") or "—" }}</b></div>
+        <div><span>forrás</span><b>{% for tr in sources %}<span class="chip trk">{{ tr|short }}</span> {{ tr }} {% else %}ismeretlen{% endfor %}</b></div>
+        <div class="wide"><span>évadok</span><b class="mono">{% for s in disk.seasons %}{{ s.season }}. évad: {{ s.have }}/{{ s.total }}{{ " · " ~ "%.1f GB"|format(s.size / 1e9) if s.size }}{{ " · figyelve" if s.monitored }}{{ "
+" if not loop.last }}{% endfor %}</b></div>
+        <div class="wide"><span>mappa</span><b class="mono">{{ disk.path }}</b></div>
+      </div>
+    {% endif %}
+    {% endif %}
+    {% if t.kind == "series" %}
+    <div class="eyebrow" style="margin-top:2.2rem">évadok és részek{{ " · " ~ tracker|lower if tracker }}</div><h2>Mit tölthetsz le</h2>
+    <div id="seasons" hx-get="/titles/{{ t.id }}/seasons" hx-trigger="load" hx-swap="innerHTML">
+      <div class="empty">keresés a trackereken…</div>
+    </div>
+    {% endif %}
+    <div class="eyebrow" style="margin-top:2.2rem">trackerek</div><h2>Friss kiadások</h2>
+    {% if not releases %}<div class="empty">a figyelt trackerek friss listájában nem szerepelt</div>{% else %}
+    <table>
+      <thead><tr><th>Minőség</th><th>Nyelv</th>{% if t.kind == "series" %}<th>Rész</th>{% endif %}<th>Kiadás</th><th>Tracker</th><th>Méret</th><th>Felkerült</th><th></th></tr></thead>
+      <tbody>
+      {% for r in releases %}{% set i = loop.index %}
+        <tr class="{{ 'low' if r.resolution < min_res or (lang and (',' ~ lang ~ ',') not in r.langs) }}">
+          <td data-label="Minőség" class="mono">{% include "res.html" %}</td>
+          <td data-label="Nyelv" class="mono">{{ r.langs.strip(",").replace(",", " ") or "—" }}</td>
+          {% if t.kind == "series" %}<td data-label="Rész" class="mono">{{ r.episodes|replace(",", " ") if r.episodes else "?" }}</td>{% endif %}
+          <td class="name">{% if r.info_url %}<a href="{{ r.info_url }}" target="_blank" rel="noopener">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}{% include "nfo.html" %}</td>
+          <td data-label="Tracker" class="mono">{{ r.indexer }}</td>
+          <td data-label="Méret" class="mono">{{ "%.1f GB"|format(r.size / 1e9) if r.size else "" }}</td>
+          <td data-label="Felkerült" class="mono">{{ (r.published or "")[:16]|replace("T", " ") }}</td>
+          <td class="act">{% if r.state == "get" %}<button class="ghost sm" hx-post="/titles/{{ t.id }}/grab" hx-vals='{"guid": {{ r.guid|tojson|forceescape }}}'
+                hx-swap="outerHTML" hx-disabled-elt="this" title="Pontosan ezt a kiadást tölti le">{{ "Jobb minőség" if t.kind == "movie" and t.file_res else "Letöltés" }}</button>
+              {% elif r.state == "queued" %}<span class="tag requested">letöltés alatt</span>
+              {% else %}<span class="tag have">megvan</span>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+  </div>
+  <aside class="panel"><dl>
+    <dt>állapot</dt><dd>{{ {"new": "kérhető", "requested": "letöltésre vár", "have": "könyvtárban", "hidden": "elrejtve"}[t.status] }}</dd>
+    {% if t.kind == "movie" and t.file_res %}<dt>fájl a lemezen</dt><dd class="q{{ t.file_res }}">{{ t.file_res }}p</dd>{% endif %}
+    {% if t.kind == "series" and t.arr_id %}
+      <dt>új a trackeren</dt><dd>{{ t.new_eps|join(" ") if t.new_eps else "—" }}</dd>
+      <dt>hiányzó részek</dt><dd>{{ t.missing|length }}</dd>
+      {% if t.queued %}<dt>letöltés alatt</dt><dd>{{ t.queued|join(" ") }}</dd>{% endif %}
+    {% endif %}
+    {% if disk %}
+      <dt>bekerült</dt><dd>{{ (disk.file.added if t.kind == "movie" and disk.file else disk.added) or "—" }}</dd>
+      <dt>minőségprofil</dt><dd>{{ disk.profile }}</dd>
+      <dt>figyelve</dt><dd>{{ "igen" if disk.monitored else "nem" }}</dd>
+      {% if sources %}<dt>forrás tracker</dt><dd>{{ sources|join(", ") }}</dd>{% endif %}
+    {% endif %}
+    {% if t.best %}<dt>legjobb a trackeren</dt><dd class="q{{ t.best }}">{{ t.best }}p</dd>{% endif %}
+    {% if t.ago %}<dt>utolsó feltöltés</dt><dd>{{ t.ago }}</dd>{% endif %}
+    {% if t.studio %}<dt>{{ "stúdió" if t.kind == "movie" else "csatorna" }}</dt><dd>{{ t.studio }}</dd>{% endif %}
+    {% if t.imdb %}<dt>imdb</dt><dd><a href="https://www.imdb.com/title/{{ t.imdb }}/" target="_blank" rel="noopener">{{ t.imdb }}</a></dd>{% endif %}
+    {% if arr_link %}<dt>{{ "radarr" if t.kind == "movie" else "sonarr" }}</dt><dd><a href="{{ arr_link }}" target="_blank" rel="noopener">megnyitás →</a></dd>
+    {% else %}<dt>cél</dt><dd>{{ "radarr" if t.kind == "movie" else "sonarr" }}</dd>{% endif %}
+  </dl></aside>
+</div>
+{% endblock %}

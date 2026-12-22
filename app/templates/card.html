@@ -1,0 +1,43 @@
+<div class="card" id="t{{ t.id }}">
+  <a href="/title/{{ t.id }}" aria-label="{{ t.title }}">
+    {% if t.poster %}<img src="{{ t.poster }}" alt="" loading="lazy" onerror="this.remove()">{% endif %}
+    <span class="noposter">{{ t.title }}</span>
+  </a>
+  <span class="pill {{ t.kind }}">{{ "film" if t.kind == "movie" else "sorozat" }}</span>
+  {% if t.new_eps %}<span class="status newep" title="Új rész a trackeren"><svg viewBox="0 0 24 24"><path d="M12 6v8m0 4v.5" fill="none" stroke="#041018" stroke-width="3" stroke-linecap="round"/></svg></span>
+  {% elif t.status == "have" %}<span class="status have" title="Megvan"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="#041018" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+  {% elif t.status == "requested" %}<span class="status requested" title="Letöltésre vár"><svg viewBox="0 0 24 24"><path d="M12 7v5l3 2" fill="none" stroke="#041018" stroke-width="3" stroke-linecap="round"/></svg></span>{% endif %}
+  <div class="chips">
+    <div class="chips-left">
+      {% for tr in t.trackers %}<span class="chip trk">{{ tr|short }}</span>{% endfor %}
+      {% if t.new_eps %}<span class="chip newep">új: {{ t.new_eps[0] }}{{ " +" ~ (t.new_eps|length - 1) if t.new_eps|length > 1 }}</span>{% else %}<span class="chip q{{ t.best }}">{{ t.best ~ "p" if t.best else "?" }}</span>{% endif %}
+    </div>
+    <span class="chip">{{ t.ago }}</span>
+  </div>
+  <div class="over">
+    <a href="/title/{{ t.id }}">
+      <div class="yr">{{ t.year or "" }}{% if t.rating %} · ★ {{ t.rating }}{% endif %}</div>
+      <h3>{{ t.title }}</h3>
+      <p>{{ t.overview or "" }}</p>
+    </a>
+    {% if error %}<div class="err">{{ error }}</div>{% endif %}
+    {% if t.new_eps %}<div class="src">hiányzik: {{ t.new_eps|join(", ") }}</div>
+    {% elif t.status == "new" %}<div class="src">forrás: {{ tracker|lower if tracker else "radarr/sonarr dönt" }}</div>{% endif %}
+    <div class="acts">
+      {% if t.status == "new" and t.kind == "series" %}
+        <a class="btn sm" href="/title/{{ t.id }}#seasons">
+          <svg viewBox="0 0 24 24"><path d="M12 4v12m0 0-5-5m5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>Évadok</a>
+        <button class="sm ghost" title="Elrejt" hx-post="/titles/{{ t.id }}/hidden" hx-target="#t{{ t.id }}" hx-swap="outerHTML">✕</button>
+      {% elif t.status == "new" %}
+        <button class="sm" hx-post="/titles/{{ t.id }}/request" hx-target="#t{{ t.id }}" hx-swap="outerHTML" hx-disabled-elt="this">
+          <svg viewBox="0 0 24 24"><path d="M12 4v12m0 0-5-5m5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>Kérés</button>
+        <button class="sm ghost" title="Elrejt" hx-post="/titles/{{ t.id }}/hidden" hx-target="#t{{ t.id }}" hx-swap="outerHTML">✕</button>
+      {% elif t.new_eps %}
+        <button class="sm" hx-post="/titles/{{ t.id }}/episodes" hx-target="#t{{ t.id }}" hx-swap="outerHTML" hx-disabled-elt="this">
+          <svg viewBox="0 0 24 24"><path d="M12 4v12m0 0-5-5m5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>Új részek</button>
+      {% elif t.status == "hidden" %}
+        <button class="sm ghost" hx-post="/titles/{{ t.id }}/new" hx-target="#t{{ t.id }}" hx-swap="outerHTML">Visszaállít</button>
+      {% endif %}
+    </div>
+  </div>
+</div>

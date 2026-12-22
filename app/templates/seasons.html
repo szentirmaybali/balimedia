@@ -1,0 +1,43 @@
+{# Season / episode picker. Loaded into #seasons on a series' detail page. #}
+<form class="seasons" hx-post="/titles/{{ t.id }}/seasons/grab" hx-target="#seasons" hx-swap="innerHTML"
+      hx-disabled-elt="find button[type=submit]" hx-indicator="#seasons-busy">
+  {% if message %}<div class="note ok">{{ message }}</div>{% endif %}
+  {% if error %}<div class="note bad">{{ error }}</div>{% endif %}
+  {% if not seasons %}
+    <div class="empty">nincs {{ min_res }}p+{{ " " ~ lang_label|lower if lang }} kiadás {{ "a(z) " ~ tracker ~ " trackeren" if tracker else "a trackereken" }}</div>
+  {% endif %}
+  {% for s in seasons %}
+  <div class="season{{ ' done' if s.complete }}{{ ' elsewhere' if s.elsewhere and not s.offered }}">
+    <div class="season-head">
+      <h3>{{ s.season }}. évad</h3>
+      <span class="season-meta">
+        {% if s.total %}{{ s.have }}/{{ s.total }} rész megvan{% endif %}
+        {% if s.elsewhere and not s.offered %}· csak {% for tr in s.elsewhere %}{{ tr }}{{ ", " if not loop.last }}{% endfor %} trackeren{% endif %}
+        {% if s.pack_trackers %}· teljes évad: {{ s.pack_best }}p · {% for tr in s.pack_trackers %}{{ tr|short }}{{ ", " if not loop.last }}{% endfor %}{% endif %}
+      </span>
+      {% if s.complete %}<span class="tag have">megvan</span>
+      {% elif s.pack_offers|length > 1 %}
+        {% for o in s.pack_offers %}<button type="submit" name="season_from" value="{{ s.season }}|{{ o.tracker }}" class="sm{{ ' ghost' if not loop.first }}"
+          title="Teljes évad a(z) {{ o.tracker }} trackerről">Teljes évad · {{ o.tracker|short }} · {{ o.res }}p · {{ o.seeders }} seed</button>{% endfor %}
+      {% elif s.offered %}<button type="submit" name="season" value="{{ s.season }}" class="sm">Teljes évad letöltése</button>{% endif %}
+    </div>
+    <div class="eps">
+      {% for e in s.eps %}
+        {% if e.state == "get" %}
+          <label class="ep get" title="{{ e.code }}{{ ' · ' ~ e.best ~ 'p · ' ~ (e.trackers|map('short')|join(', ')) if e.trackers else ' · csak a teljes évadban' }}">
+            <input type="checkbox" name="ep" value="{{ e.code }}"{% if not e.trackers %} disabled{% endif %}><span>{{ "%02d"|format(e.n) }}</span></label>
+        {% else %}
+          <span class="ep {{ e.state }}" title="{{ e.code }} · {{ {'have': 'megvan', 'queued': 'letöltés alatt', 'none': 'nincs a trackereken'}[e.state] }}">{{ "%02d"|format(e.n) }}</span>
+        {% endif %}
+      {% endfor %}
+    </div>
+  </div>
+  {% endfor %}
+  {% if seasons|rejectattr("complete")|selectattr("offered")|list %}
+  <div class="seasons-foot">
+    <button type="submit" class="ghost">Kijelölt részek letöltése</button>
+    <span id="seasons-busy" class="busy">küldés a Sonarrnak…</span>
+    <span class="legend"><i class="ep get"></i>elérhető <i class="ep have"></i>megvan <i class="ep pack"></i>csak teljes évadban <i class="ep queued"></i>letöltés alatt <i class="ep none"></i>nincs</span>
+  </div>
+  {% endif %}
+</form>

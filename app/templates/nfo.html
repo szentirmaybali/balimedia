@@ -1,0 +1,8 @@
+{# quality labels from a release's NFO; loads itself on the detail page the first time #}
+{% if failed %}<div class="nfo"></div>
+{% elif r.nfo is none %}<div class="nfo wait" hx-get="/nfo?guid={{ r.guid|urlencode }}&i={{ i }}" hx-trigger="load" hx-swap="outerHTML" aria-label="NFO betöltése"><span>videó 1920×1080 · H.264</span><span>hang HU AC3 5.1</span><span>felirat HU</span></div>
+{% elif not r.nfo %}<div class="nfo none">nincs NFO a trackeren</div>
+{% elif not r.labels %}<div class="nfo none">az NFO-ban nincs minőségi adat</div>
+{% else %}<div class="nfo">{% for cls, head, text in r.labels %}<span{% if cls %} class="{{ cls }}"{% endif %}{% if "weak" in cls %} title="A magyar hang gyengébb, mint az eredeti"{% endif %}><b>{{ head }}</b>{{ text }}</span>{% endfor %}</div>
+{% endif %}
+{% if fresh and not failed %}{% with oob = true %}{% include "res.html" %}{% endwith %}{% endif %}

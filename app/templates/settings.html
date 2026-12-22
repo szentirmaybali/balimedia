@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+{% block title %}Beállítások{% endblock %}
+{% block main %}
+<div class="eyebrow">balimedia</div><h1 class="page">Beállítások</h1>
+{% if not configured %}<div class="note warn">Még nincs minden beállítva: kapcsolatok, trackerek és letöltési cél kell. Addig a többi oldal ide vezet.</div>{% endif %}
+{% if message %}<div class="note ok">{{ message }}</div>{% endif %}
+{% if error %}<div class="note bad">{{ error }}</div>{% endif %}
+
+<form class="settings" method="post" action="/settings" id="settings-form">
+  <section>
+    <div class="sec-head">
+      <div><div class="eyebrow">1 · kapcsolatok</div><h2>Prowlarr, Radarr, Sonarr</h2></div>
+      <button type="button" class="ghost sm" hx-post="/settings/detect" hx-target="body" hx-swap="outerHTML"
+              hx-indicator="#detect-busy">Automatikus felismerés</button>
+      <span id="detect-busy" class="busy">keresés…</span>
+    </div>
+    <p class="hint">A felismerés a szokásos címeken keresi az appokat. Az API-kulcsot a Beállítások → Általános oldalon találod
+      az adott appban; ha a config mappájuk be van csatolva (<code>/arr-config/&lt;app&gt;/config.xml</code>), kiolvassa.</p>
+    <div class="conn-grid">
+      {% for a in ("prowlarr", "radarr", "sonarr") %}
+      {% set ok, msg = status[a] %}
+      <div class="conn">
+        <h3>{{ a|capitalize }}</h3>
+        <label>Cím<input name="{{ a }}_url" value="{{ s[a ~ '_url'] }}" placeholder="http://host:port" required></label>
+        <label>API-kulcs<input type="password" name="{{ a }}_key" autocomplete="off" value="{{ draft_keys[a] }}"
+               placeholder="{{ 'mentve · üresen hagyva marad' if saved_keys[a] else 'másold be' }}"></label>
+        <div class="conn-state {{ 'ok' if ok else 'bad' }}">{{ "● " ~ msg }}</div>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">2 · trackerek</div><h2>Mit figyeljen</h2>
+    {% if opts.indexers is not none %}
+      <input type="hidden" name="indexers_shown" value="1">
+      <p class="hint">A Prowlarr indexerei. A kipipáltak friss filmjei és sorozatai jelennek meg; a rövid név a kártyák címkéje.
+        Az NFO-cím nem kötelező: a tracker NFO-oldala, <code>{id}</code> a kiadás azonosítója a tracker-oldal címéből
+        (például <code>https://tracker.example/nfo.php?id={id}</code>). Kitöltve az adatlapon minőségi címkék jelennek meg;
+        ehhez a Prowlarr config mappája is kell.</p>
+      <div class="rows">
+      {% for i in opts.indexers|sort(attribute="name") %}
+        <div class="row-line">
+          <label class="check"><input type="checkbox" name="indexer" value="{{ i.id }}" {{ "checked" if i.id in s.indexer_ids }}>
+            <span>{{ i.name }}</span></label>
+          <span class="mono dim">{{ i.protocol }}{{ " · kikapcsolva a Prowlarrban" if not i.enable }}</span>
+          <label class="inline">címke<input name="short_{{ i.name|lower }}" value="{{ short(i.name) }}" maxlength="8"></label>
+          <label class="inline nfo-url">NFO-cím<input name="nfo_{{ i.name|lower }}" value="{{ s.nfo_urls.get(i.name|lower, '') }}"
+                 placeholder="https://…?id={id}" inputmode="url"></label>
+        </div>
+      {% else %}
+        <div class="empty">a Prowlarrban nincs indexer</div>
+      {% endfor %}
+      </div>
+    {% else %}
+      <div class="empty">előbb a Prowlarr kapcsolat kell ({{ opts.indexers_error }})</div>
+    {% endif %}
+  </section>
+
+  <section>
+    <div class="eyebrow">3 · letöltési cél</div><h2>Hova és milyen profillal</h2>
+    <p class="hint">A minőségprofil dönti el, mit fogad el a Radarr/Sonarr letöltéskor. A nyelvet ott is állítsd be
+      (pl. egy nyelvi egyéni formátummal), különben idegen nyelvű kiadást is letölthet.</p>
+    <div class="two">
+      {% for a, label in (("radarr", "Filmek · Radarr"), ("sonarr", "Sorozatok · Sonarr")) %}
+      <div>
+        <h3>{{ label }}</h3>
+        {% if opts[a ~ '_profiles'] is not none %}
+        <label>Minőségprofil<select name="{{ a }}_profile">
+          {% if not s[a ~ '_profile'] %}<option value="0">válassz…</option>{% endif %}
+          {% for p in opts[a ~ '_profiles'] %}<option value="{{ p.id }}" {{ "selected" if p.id == s[a ~ '_profile'] }}>{{ p.name }}</option>{% endfor %}
+        </select></label>
+        <label>Mappa<select name="{{ a }}_root">
+          {% if not s[a ~ '_root'] %}<option value="">válassz…</option>{% endif %}
+          {% for r in opts[a ~ '_roots'] or [] %}<option value="{{ r.path }}" {{ "selected" if r.path == s[a ~ '_root'] }}>{{ r.path }}{{ " · nem elérhető" if r.accessible == false }}</option>{% endfor %}
+        </select></label>
+        {% else %}
+        <div class="empty">előbb a {{ a|capitalize }} kapcsolat kell</div>
+        {% endif %}
+        {% if a == "sonarr" %}
+        <label>Kérésnél figyelt részek<select name="sonarr_monitor">
+          {% for k, v in monitor.items() %}<option value="{{ k }}" {{ "selected" if k == s.sonarr_monitor }}>{{ v }}</option>{% endfor %}
+        </select></label>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">4 · szűrők</div><h2>Mit mutasson</h2>
+    <div class="three">
+      <label>Nyelv<select name="language">
+        <option value="" {{ "selected" if not s.language }}>bármely nyelv</option>
+        {% for code, (name, tags) in langs.items() %}<option value="{{ code }}" {{ "selected" if code == s.language }}>{{ name }}</option>{% endfor %}
+      </select></label>
+      <label>Minimum minőség<select name="min_resolution">
+        {% for r in (720, 1080, 2160) %}<option value="{{ r }}" {{ "selected" if r == s.min_resolution }}>{{ r }}p</option>{% endfor %}
+      </select></label>
+      <label>Frissítés (perc)<input type="number" name="poll_minutes" min="5" max="1440" value="{{ s.poll_minutes }}"></label>
+    </div>
+    <p class="hint">A nyelvet a kiadás nevében lévő jelölésből ismeri fel (pl. HUN, GERMAN, iTA). Az angol kiadásokon
+      általában nincs jelölés, ezért azokhoz a „bármely nyelv” kell.</p>
+    <div class="three" style="margin-top:1.4rem">
+      <label>TMDB API-kulcs<input type="password" name="tmdb_key" autocomplete="off"
+             placeholder="{{ 'mentve · üresen hagyva marad' if saved_keys.tmdb else 'nem kötelező' }}"></label>
+      {% set ok, msg = status.tmdb %}<div class="conn-state {{ 'ok' if ok else 'bad' }}" style="align-self:end">{{ "● " ~ msg }}</div>
+    </div>
+    <p class="hint">Ezzel a leírások a fent választott nyelven jelennek meg, ahol a TMDB-n van fordítás; ahol nincs,
+      marad az angol. Kulcsot a themoviedb.org → Settings → API oldalon kapsz (az „API Key” és az
+      „API Read Access Token” is jó).</p>
+  </section>
+
+  <div class="save-bar"><button type="submit">Mentés</button></div>
+</form>
+
+<form class="settings" method="post" action="/settings/password">
+  <section>
+    <div class="eyebrow">5 · fiók</div><h2>Felhasználónév és jelszó</h2>
+    <div class="three">
+      <label>Felhasználónév<input name="username" value="{{ username }}" autocomplete="username" required></label>
+      <label>Új jelszó (üresen marad a régi)<input type="password" name="new" autocomplete="new-password" minlength="8"></label>
+      <label>Új jelszó még egyszer<input type="password" name="new2" autocomplete="new-password" minlength="8"></label>
+      <label>Jelenlegi jelszó (kötelező)<input type="password" name="current" autocomplete="current-password" required></label>
+    </div>
+    <button type="submit" class="ghost sm">Fiók mentése</button>
+  </section>
+</form>
+{% endblock %}

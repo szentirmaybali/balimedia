@@ -1,0 +1,396 @@
+What.a.Boss.Wants.S01.(2026).1080p.VIKI.WEB-DL.AAC.2.0.H.264-DUSKLiGHT
+
+=====
+General
+Unique ID                                : 289503290236497057281221714202368823492 (0xD9CC4E399B5697904613F2B3B13E50C4)
+Complete name                            : What.a.Boss.Wants.2026.S01E01.1080p.VIKI.WEB-DL.AAC2.0.H.264-DUSKLiGHT.mkv
+Format                                   : Matroska
+Format version                           : Version 4 / Version 2
+File size                                : 561 MiB
+Duration                                 : 57 min 28 s
+Overall bit rate                         : 1 364 kb/s
+Frame rate                               : 24.000 FPS
+Title                                    : What a Boss Wants 2026 S01E01
+Writing application                      : mkvmerge 99.0 ('Buka') 64-bit
+Writing library                          : libebml v1.4.5 + libmatroska v1.7.1
+Attachments                              : What a Boss Wants - S01E01
+Group                                    : DUSKLiGHT
+TMDB                                     : tv/326975
+TVDB2                                    : series/480122
+
+Video
+ID                                       : 1
+Format                                   : AVC
+Format/Info                              : Advanced Video Codec
+Format profile                           : High@L4
+Format settings                          : CABAC / 4 Ref Frames
+Format settings, CABAC                   : Yes
+Format settings, Reference frames        : 4 frames
+Codec ID                                 : V_MPEG4/ISO/AVC
+Duration                                 : 57 min 28 s
+Bit rate                                 : 1 166 kb/s
+Width                                    : 1 920 pixels
+Height                                   : 1 080 pixels
+Display aspect ratio                     : 16:9
+Frame rate mode                          : Constant
+Frame rate                               : 24.000 FPS
+Color space                              : YUV
+Chroma subsampling                       : 4:2:0
+Bit depth                                : 8 bits
+Scan type                                : Progressive
+Bits/(Pixel*Frame)                       : 0.023
+Stream size                              : 479 MiB (86%)
+Writing library                          : Vision-264-core V0.9.5.0
+Encoding settings                        : CAE
+Language                                 : Korean
+Service kind                             : Original
+Default                                  : Yes
+Forced                                   : No
+
+Audio
+ID                                       : 2
+Format                                   : AAC LC
+Format/Info                              : Advanced Audio Codec Low Complexity
+Codec ID                                 : A_AAC-2
+Duration                                 : 57 min 28 s
+Bit rate                                 : 192 kb/s
+Channel(s)                               : 2 channels
+Channel layout                           : L R
+Sampling rate                            : 48.0 kHz
+Frame rate                               : 46.875 FPS (1024 SPF)
+Compression mode                         : Lossy
+Stream size                              : 78.9 MiB (14%)
+Title                                    : íò£Ω╡¡∞û┤
+Language                                 : Korean
+Service kind                             : Original
+Default                                  : Yes
+Forced                                   : No
+
+Text #1
+ID                                       : 3
+Format                                   : UTF-8
+Codec ID                                 : S_TEXT/UTF8
+Codec ID/Info                            : UTF-8 Plain Text
+Duration                                 : 56 min 33 s
+Bit rate                                 : 73 b/s
+Frame rate                               : 0.243 FPS
+Count of elements                        : 824
+Stream size                              : 30.6 KiB (0%)
+Title                                    : ╪º┘ä╪╣╪▒╪¿┘è╪⌐
+Language                                 : Arabic
+Default                                  : No
+Forced                                   : No
+
+Text #2
+ID                                       : 4
+Format                                   : UTF-8
+Codec ID                                 : S_TEXT/UTF8
+Codec ID/Info                            : UTF-8 Plain Text
+Duration                                 : 56 min 33 s
+Bit rate                                 : 59 b/s
+Frame rate                               : 0.243 FPS
+Count of elements                        : 824
+Stream size                              : 24.4 KiB (0%)
+Title                                    : Deutsch
+Language                                 : German
+Default                                  : No
+Forced                                   : No
+
+Text #3
+ID                                       : 5
+Format                                   : UTF-8
+Codec ID                                 : S_TEXT/UTF8
+Codec ID/Info                            : UTF-8 Plain Text
+Duration                                 : 56 min 33 s
+Bit rate                                 : 91 b/s
+Frame rate                               : 0.243 FPS
+Count of elements                        : 824
+Stream size                              : 38.0 KiB (0%)
+Title                                    : ╬ò╬╗╬╗╬╖╬╜╬╣╬║╬¼
+Language                                 : Greek
+Default                                  : No
+Forced                                   : No
+
+Text #4
+ID                                       : 6
+Format                                   : UTF-8
+Codec ID                                 : S_TEXT/UTF8
+Codec ID/Info                            : UTF-8 Plain Text
+Duration                                 : 56 min 33 s
+Bit rate                                 : 47 b/s
+Frame rate                               : 0.243 FPS
+Count of elements                        : 824
+Stream size                              : 19.7 KiB (0%)
+Title                                    : English
+Language                                 : English
+Default                                  : No
+Forced                                   : No
+
+Text #5
+ID                                       : 7
+Format                                   : UTF-8
+Codec ID                                 : S_TEXT/UTF8
+Codec ID/Info                            : UTF-8 Plain Text
+Duration                                 : 56 min 33 s
+Bit rate                                 : 49 b/s
+Frame rate                               : 0.243 FPS
+Count of elements                        : 824
+Stream size                              : 20.6 KiB (0%)
+Title                                    : Espa├▒ol
+Language                                 : Spanish
+Default                                  : No
+Forced                                   : No
+
+Text #6
+ID                                       : 8
+Format                                   : UTF-8
+Codec ID                                 : S_TEXT/UTF8
+Codec ID/Info                            : UTF-8 Plain Text
+Duration                                 : 56 min 33 s
+Bit rate                                 : 59 b/s
+Frame rate                               : 0.243 FPS
+Count of elements                        : 824
+Stream size                              : 24.8 KiB (0%)
+Title                                    : Fran├ºais
+Language                                 : French
+Default                                  : No
+Forced                                   : No
+
+Text #7
+ID                                       : 9
+Format                                   : UTF-8
+Codec ID                                 : S_TEXT/UTF8
+Codec ID/Info                            : UTF-8 Plain Text
+Duration                                 : 56 min 33 s
+Bit rate                                 : 130 b/s
+Frame rate                               : 0.243 FPS
+Count of elements                        : 824
+Stream size                              : 54.1 KiB (0%)
+Title                                    : αñ╣αñ┐αñ¿αÑìαñªαÑÇ
+Language                                 : Hindi
+Default                                  : No
+Forced                                   : No
+
+Text #8
+ID                                       : 10
+Format                                   : UTF-8
+Codec ID                                 : S_TEXT/UTF8
+Codec ID/Info                            : UTF-8 Plain Text
+Duration                                 : 56 min 33 s
+Bit rate                                 : 50 b/s
+Frame rate                               : 0.243 FPS
+Count of elements                        : 824
+Stream size                              : 21.1 KiB (0%)
+Title                                    : Magyar
+Language                                 : Hungarian
+Default                                  : No
+Forced                                   : No
+
+Text #9
+ID                                       : 11
+Format                                   : UTF-8
+Codec ID                                 : S_TEXT/UTF8
+Codec ID/Info                            : UTF-8 Plain Text
+Duration                                 : 56 min 33 s
+Bit rate                                 : 49 b/s
+Frame rate                               : 0.243 FPS
+Count of elements                        : 824
+Stream size                              : 20.6 KiB (0%)
+Title                                    : Bahasa Indonesia
+Language                                 : Indonesian
+Default                                  : No
+Forced                                   : No
+
+Text #10
+ID                                       : 12
+Format                                   : UTF-8
+Codec ID                                 : S_TEXT/UTF8
+Codec ID/Info                            : UTF-8 Plain Text
+Duration                                 : 56 min 33 s
+Bit rate                                 : 58 b/s
+Frame rate                               : 0.243 FPS
+Count of elements                        : 824
+Stream size                              : 24.2 KiB (0%)
+Title                                    : Italiano
+Language                                 : Italian
+Default                                  : No
+Forced                                   : No
+
+Text #11
+ID                                       : 13
+Format                                   : UTF-8
+Codec ID                                 : S_TEXT/UTF8
+Codec ID/Info                            : UTF-8 Plain Text
+Duration                                 : 56 min 33 s
+Bit rate                                 : 52 b/s
+Frame rate                               : 0.243 FPS
+Count of elements                        : 824
+Stream size                              : 21.7 KiB (0%)
+Title                                    : Bahasa Malaysia
+Language                                 : Malay
+Default                                  : No
+Forced                                   : No
+
+Text #12
+ID                                       : 14
+Format                                   : UTF-8
+Codec ID                                 : S_TEXT/UTF8
+Codec ID/Info                            : UTF-8 Plain Text
+Duration                                 : 56 min 33 s
+Bit rate                                 : 52 b/s
+Frame rate                               : 0.243 FPS
+Count of elements                        : 824
+Stream size                              : 21.6 KiB (0%)
+Title                                    : Nederlands
+Language                                 : Dutch
+Default                                  : No
+Forced                                   : No
+
+Text #13
+ID                                       : 15
+Format                                   : UTF-8
+Codec ID                                 : S_TEXT/UTF8
+Codec ID/Info                            : UTF-8 Plain Text
+Duration                                 : 56 min 33 s
+Bit rate                                 : 51 b/s
+Frame rate                               : 0.243 FPS
+Count of elements                        : 824
+Stream size                              : 21.5 KiB (0%)
+Title                                    : Polski
+Language                                 : Polish
+Default                                  : No
+Forced                                   : No
+
+Text #14
+ID                                       : 16
+Format                                   : UTF-8
+Codec ID                                 : S_TEXT/UTF8
+Codec ID/Info                            : UTF-8 Plain Text
+Duration                                 : 56 min 33 s
+Bit rate                                 : 51 b/s
+Frame rate                               : 0.243 FPS
+Count of elements                        : 824
+Stream size                              : 21.2 KiB (0%)
+Title                                    : Portugu├¬s
+Language                                 : Portuguese
+Default                                  : No
+Forced                                   : No
+
+Text #15
+ID                                       : 17
+Format                                   : UTF-8
+Codec ID                                 : S_TEXT/UTF8
+Codec ID/Info                            : UTF-8 Plain Text
+Duration                                 : 56 min 33 s
+Bit rate                                 : 51 b/s
+Frame rate                               : 0.243 FPS
+Count of elements                        : 824
+Stream size                              : 21.1 KiB (0%)
+Title                                    : Rom├ón─â
+Language                                 : Romanian
+Default                                  : No
+Forced                                   : No
+
+Text #16
+ID                                       : 18
+Format                                   : UTF-8
+Codec ID                                 : S_TEXT/UTF8
+Codec ID/Info                            : UTF-8 Plain Text
+Duration                                 : 56 min 33 s
+Bit rate                                 : 52 b/s
+Frame rate                               : 0.243 FPS
+Count of elements                        : 824
+Stream size                              : 21.6 KiB (0%)
+Title                                    : Svenska
+Language                                 : Swedish
+Default                                  : No
+Forced                                   : No
+
+Text #17
+ID                                       : 19
+Format                                   : UTF-8
+Codec ID                                 : S_TEXT/UTF8
+Codec ID/Info                            : UTF-8 Plain Text
+Duration                                 : 56 min 33 s
+Bit rate                                 : 165 b/s
+Frame rate                               : 0.243 FPS
+Count of elements                        : 824
+Stream size                              : 68.4 KiB (0%)
+Title                                    : α«ñα««α«┐α«┤α»ì
+Language                                 : Tamil
+Default                                  : No
+Forced                                   : No
+
+Text #18
+ID                                       : 20
+Format                                   : UTF-8
+Codec ID                                 : S_TEXT/UTF8
+Codec ID/Info                            : UTF-8 Plain Text
+Duration                                 : 56 min 33 s
+Bit rate                                 : 138 b/s
+Frame rate                               : 0.243 FPS
+Count of elements                        : 824
+Stream size                              : 57.4 KiB (0%)
+Title                                    : α░ñα▒åα░▓α▒üα░ùα▒ü
+Language                                 : Telugu
+Default                                  : No
+Forced                                   : No
+
+Text #19
+ID                                       : 21
+Format                                   : UTF-8
+Codec ID                                 : S_TEXT/UTF8
+Codec ID/Info                            : UTF-8 Plain Text
+Duration                                 : 56 min 33 s
+Bit rate                                 : 124 b/s
+Frame rate                               : 0.243 FPS
+Count of elements                        : 824
+Stream size                              : 51.5 KiB (0%)
+Title                                    : α╣äα╕ùα╕ó
+Language                                 : Thai
+Default                                  : No
+Forced                                   : No
+
+Text #20
+ID                                       : 22
+Format                                   : UTF-8
+Codec ID                                 : S_TEXT/UTF8
+Codec ID/Info                            : UTF-8 Plain Text
+Duration                                 : 56 min 33 s
+Bit rate                                 : 53 b/s
+Frame rate                               : 0.243 FPS
+Count of elements                        : 824
+Stream size                              : 22.0 KiB (0%)
+Title                                    : T├╝rk├ºe
+Language                                 : Turkish
+Default                                  : No
+Forced                                   : No
+
+Text #21
+ID                                       : 23
+Format                                   : UTF-8
+Codec ID                                 : S_TEXT/UTF8
+Codec ID/Info                            : UTF-8 Plain Text
+Duration                                 : 56 min 33 s
+Bit rate                                 : 43 b/s
+Frame rate                               : 0.243 FPS
+Count of elements                        : 824
+Stream size                              : 18.1 KiB (0%)
+Title                                    : Σ╕¡μûç
+Language                                 : Chinese
+Default                                  : No
+Forced                                   : No
+
+Image
+Title                                    : What a Boss Wants - S01E01
+Format                                   : JPEG
+Muxing mode                              : Attachment
+Width                                    : 1 920 pixels
+Height                                   : 1 080 pixels
+Color space                              : YUV
+Chroma subsampling                       : 4:2:0
+Bit depth                                : 8 bits
+Compression mode                         : Lossy
+Stream size                              : 79.7 KiB (0%)
+
+

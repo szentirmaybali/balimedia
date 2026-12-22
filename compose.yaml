@@ -1,0 +1,26 @@
+services:
+  balimedia:
+    build: .
+    container_name: balimedia
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false  # optional: everything can be set on the Beállítások page
+    environment:
+      # first-start defaults only (Beállítások page wins afterwards); the *arr containers publish their ports on the host
+      PROWLARR_URL: http://host.docker.internal:9696
+      SONARR_URL: http://host.docker.internal:8989
+      RADARR_URL: http://host.docker.internal:7878
+      DB_PATH: /data/balimedia.db
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    volumes:
+      - ./data:/data
+      # Optional, read-only: the *arr apps' config folders (set PROWLARR_CONFIG etc. in .env).
+      # Prowlarr's: the tracker sessions for the NFO labels, and its API key. Radarr's / Sonarr's: their API keys.
+      # Unset = an empty folder: keys are pasted by hand and the NFO labels stay off.
+      - ${PROWLARR_CONFIG:-./no-arr-config}:/arr-config/prowlarr:ro
+      - ${RADARR_CONFIG:-./no-arr-config}:/arr-config/radarr:ro
+      - ${SONARR_CONFIG:-./no-arr-config}:/arr-config/sonarr:ro
+    ports:
+      - 8095:8095

@@ -1,0 +1,20 @@
+Sidelined.3.End.Game.2026.1080p.WEB.h264-Ginnungagap
+
+=====
+Release   : Sidelined.3.End.Game.2026.1080p.WEB.h264-Ginnungagap
+Date      : 2026-12-21
+Duration  : 1 h 34 min 19 s
+Size      : 6.09 GiB
+
+Video     : H.264 (High@L4)
+Bitrate   : 8 598 kb/s
+Resolution: 1920 x 1080
+
+Audio     : English E-AC-3 @ 640 kb/s
+            6 channels (Dolby Digital Plus)
+
+Subtitles : Fran├ºais, Nederlands
+
+Archive   : 10 x 700 MiB
+
+IMDB      : https://www.imdb.com/title/tt42576213

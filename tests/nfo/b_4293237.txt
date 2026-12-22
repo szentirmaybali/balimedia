@@ -1,0 +1,26 @@
+The.Gilded.Age.S04E08.2160p.WEB.h265-ETHEL
+
+=====
+The.Gilded.Age.S04E08.2160p.WEB.h265-ETHEL
+
+Release Date : 2026-12-21
+Title        : Break the Glass
+
+Size         : 6.1 GiB (6,515,062,691 bytes)
+Duration     : 56 min 15 s
+Video        : HEVC (Main 10@L5.1@Main)
+Bitrate      : 14.8 Mb/s
+Resolution   : 3840 x 2160 (23.976 (24000/1001) FPS)
+Audio        : English (US) E-AC-3 640 kb/s @ 6 channels (Dolby Digital Plus with Dolby Atmos)
+Subs         : 42: English (US), English (US), Bulgarian, Czech, Danish, German (DE), Greek,
+               Spanish (Latin America), Spanish (ES), Estonian, Finnish, French (FR),
+               Hebrew, Croatian, Hungarian, Indonesian, Icelandic, Italian (IT), Japanese
+               (Jpan), khk (Cyrl), Lithuanian, Latvian, Macedonian, Malay (MY), Norwegian
+               Bokmal, Dutch, Polish, Portuguese (BR), Portuguese (PT), Romanian, Slovak,
+               Slovenian, Serbian (Latn), Swedish, Thai, Turkish, Vietnamese, Chinese-
+               Hant-HK, Chinese-Hant-TW, Chinese-Hans-SG, Spanish (Latin America),
+               Portuguese (BR)
+
+Source       : HBOMAX
+URL          : https://www.tvmaze.com/shows/34685/the-gilded-age
+Notes        : none

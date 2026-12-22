@@ -1,0 +1,21 @@
+<div class="actions" id="actions">
+  {% if t.status == "new" and t.kind == "series" %}
+    <a class="btn" href="#seasons">Évadok és részek kiválasztása ↓</a>
+    <button class="ghost" hx-post="/titles/{{ t.id }}/hidden?view=detail" hx-target="#actions" hx-swap="outerHTML">Elrejt</button>
+  {% elif t.status == "new" %}
+    <button hx-post="/titles/{{ t.id }}/request?view=detail" hx-target="#actions" hx-swap="outerHTML" hx-disabled-elt="this">
+      <svg viewBox="0 0 24 24"><path d="M12 4v12m0 0-5-5m5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      Kérés → {{ "Radarr" if t.kind == "movie" else "Sonarr" }}{{ " · " ~ tracker if tracker }}</button>
+    <button class="ghost" hx-post="/titles/{{ t.id }}/hidden?view=detail" hx-target="#actions" hx-swap="outerHTML">Elrejt</button>
+  {% elif t.status == "hidden" %}
+    <span class="tag hidden">Elrejtve</span>
+    <button class="ghost" hx-post="/titles/{{ t.id }}/new?view=detail" hx-target="#actions" hx-swap="outerHTML">Visszaállít</button>
+  {% else %}
+    <span class="tag {{ t.status }}">{{ "Könyvtárban" if t.status == "have" else "Letöltésre vár" }}{{ " · " ~ t.file_res ~ "p" if t.kind == "movie" and t.file_res }}{{ " · új rész: " ~ t.new_eps|join(", ") if t.new_eps }}</span>
+    {% if t.kind == "movie" and t.status == "have" and t.arr_id %}
+    <button class="ghost" hx-post="/titles/{{ t.id }}/search" hx-swap="outerHTML" hx-disabled-elt="this"
+            title="A Radarr újra keres, és lecseréli a fájlt, ha a minőségprofil jobbat enged">Jobb minőség keresése</button>
+    {% endif %}
+  {% endif %}
+  {% if error %}<span class="err">{{ error }}</span>{% endif %}
+</div>

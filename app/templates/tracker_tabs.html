@@ -1,0 +1,5 @@
+<nav class="tabs" aria-label="Tracker">
+  {% set keep = "&osszes=1" if request.query_params.get("osszes") else "" %}
+  <a href="?tracker={{ keep }}" class="{{ 'on' if not tracker }}">mind</a>
+  {% for tr in trackers %}<a href="?tracker={{ tr|urlencode }}{{ keep }}" class="{{ 'on' if tracker == tr }}">{{ tr|lower }}</a>{% endfor %}
+</nav>

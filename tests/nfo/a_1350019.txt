@@ -1,0 +1,29 @@
+Megorjitesz.Susana.2016.HUN.SPA.CUSTOM.1080p.WEB-DL.x264-ABGA
+
+=====
+
+Teljes nev........: Megorjitesz.Susana.2016.HUN.SPA.CUSTOM.1080p.WEB-DL.x264-ABGA
+IMDB...............: http://www.imdb.com/title/tt2538222/
+Formatum...........: MKV
+Fajlmeret..........: 4,11 GiB
+Idotartam..........: 1 ≤ra 42 perc 10 mp
+Teljes adatsebesseg: 5 762 kb/s
+
+Video
+Formatum...........: V_MPEG4/ISO/AVC
+Adatsebesseg.......: 5 072 kb/s
+Kepmeret...........: 1912x1072
+Kepkockasebesseg...: 23,976 fps
+Sorvaltas tipusa...: folytonos
+
+Audio1  (HUN)
+Formatum...........: AC3
+Adatsebesseg.......: 192 Kbps
+Csatornak szama....: 2 csatorna
+Mintavetelezes.....: 48,0 KHz
+
+Audio2  (SPA)
+Formatum...........: AC3
+Adatsebesseg.......: 384 Kbps
+Csatornak szama....: 6 csatorna
+Mintavetelezes.....: 48,0 KHz

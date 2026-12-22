@@ -1,0 +1,19 @@
+The.Wargame.S01E04.1080p.WEB.h264-Ginnungagap
+
+=====
+Release   : The.Wargame.S01E04.1080p.WEB.h264-Ginnungagap
+Date      : 2026-12-20
+Duration  : 42 min 20 s
+Size      : 2.42 GiB
+
+Video     : H.264 (High@L4)
+Bitrate   : 7 813 kb/s
+Resolution: 1920 x 1080
+
+Audio     : en-GB E-AC-3 @ 384 kb/s
+            6 channels (Dolby Digital Plus)
+
+Subtitles : en-GB, cs-CZ, da-DK, es-ES, fi-FI, hu-HU, nb-NO, nl-NL, pl-PL,
+            pt-PT, ro-RO, sv-SE
+
+Archive   : 11 x 250 MiB

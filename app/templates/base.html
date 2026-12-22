@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="googlebot" content="noindex,nofollow">
+<title>{% block title %}Felfedezés{% endblock %} · balimedia</title>
+<link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/static/favicon-192.png">
+<link rel="preload" href="/static/fonts/space-grotesk-v22-latin_latin-ext-600.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/app.css?v={{ css_v }}">
+<script src="https://unpkg.com/htmx.org@2.0.4"></script>
+</head>
+<body>
+{% set icons = {
+  "discover": '<path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm3.5 6.5-2 5-5 2 2-5 5-2Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>',
+  "movies": '<rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4" stroke="currentColor" stroke-width="1.8"/>',
+  "series": '<rect x="2" y="5" width="20" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 21h8M9 2l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
+  "episodes": '<path d="M4 6h16M4 12h10M4 18h7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="18" cy="16" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M18 14.6v1.6l1 .8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
+  "requests": '<path d="M12 7v5l3 2M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
+  "settings": '<circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
+  "hidden": '<path d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.4 5.2A9.8 9.8 0 0 1 12 5c5 0 9 4.5 10 7a12 12 0 0 1-3.2 4.3M6.3 6.3A12 12 0 0 0 2 12c1 2.5 5 7 10 7a9.6 9.6 0 0 0 4.2-1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'} %}
+<aside class="side">
+  <a class="brand" href="/" aria-label="balimedia"><span class="brand-mark"><span class="brand-prompt">&gt;</span>bali<span class="brand-media">media</span><span class="brand-cursor"></span></span></a>
+  <button type="button" class="menu-btn" aria-label="Menü" aria-expanded="false" aria-controls="menu"
+          onclick="this.setAttribute('aria-expanded', this.parentElement.classList.toggle('open'))">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path class="bars" d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="x" d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+  <nav id="menu">
+    {% for key, href, label in [("discover","/","Felfedezés"),("episodes","/episodes","Új részek"),("movies","/movies","Filmek"),("series","/series","Sorozatok"),("requests","/requests","Letöltésre vár"),("hidden","/hidden","Elrejtve"),("settings","/settings","Beállítások")] %}
+      <a href="{{ href }}" class="{{ 'on' if page == key }}"><svg viewBox="0 0 24 24">{{ icons[key]|safe }}</svg>{{ label }}</a>
+    {% endfor %}
+  </nav>
+  <div class="side-foot">
+    <button class="ghost sm" hx-post="/refresh" hx-target="#poll-msg">Trackerek frissítése</button>
+    <div id="poll-msg">min. {{ min_res }}p · {{ lang_label|lower }}</div>
+    <button class="link" hx-post="/logout">kijelentkezés</button>
+  </div>
+</aside>
+<main>{% block main %}{% endblock %}</main>
+</body>
+</html>

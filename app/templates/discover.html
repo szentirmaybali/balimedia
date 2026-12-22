@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block main %}
+  {% for eyebrow, heading, href, filterable, items, empty in rows %}
+    {% if items or empty %}
+    <div class="row-head">
+      <div><div class="eyebrow">{{ eyebrow }}</div><h2>{{ heading }}</h2></div>
+      {% if filterable %}{% include "tracker_tabs.html" %}{% else %}<span></span>{% endif %}
+      {% if items %}<a class="all" href="{{ href }}?osszes=1">összes →</a>{% else %}<span></span>{% endif %}
+    </div>
+    {% if items %}<div class="slider">{% for t in items %}{% include "card.html" %}{% endfor %}</div>
+    {% else %}<div class="empty">{{ empty }} ({{ min_res }}p+{{ ", " ~ lang_label|lower if lang }}{{ ", " ~ tracker|lower if tracker }})</div>{% endif %}
+    {% endif %}
+  {% endfor %}
+  {% include "mymedia.html" %}
+{% endblock %}

@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Belépés · balimedia</title>
+<link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png">
+<link rel="stylesheet" href="/static/app.css?v={{ css_v }}">
+</head>
+<body class="login-body">
+<form class="login" method="post" action="/login">
+  <span class="brand-mark"><span class="brand-prompt">&gt;</span>bali<span class="brand-media">media</span><span class="brand-cursor"></span></span>
+  {% if first %}
+    <div class="eyebrow">első indítás</div>
+    <h1>Hozd létre a fiókod</h1>
+    <p class="hint">Ezzel lépsz be ezután. A jelszó legalább 8 karakter.</p>
+    <label>Felhasználónév<input name="username" value="{{ username }}" autocomplete="username" required autofocus></label>
+    <label>Jelszó<input type="password" name="password" autocomplete="new-password" required></label>
+    <label>Még egyszer<input type="password" name="password2" autocomplete="new-password" required></label>
+  {% else %}
+    <div class="eyebrow">belépés</div>
+    <h1>{{ "Válassz felhasználónevet" if pick_user else "Belépés" }}</h1>
+    {% if pick_user %}<p class="hint">A jelszavad megvan; most még egy felhasználónevet is választasz hozzá.</p>{% endif %}
+    <label>Felhasználónév<input name="username" value="{{ username }}" autocomplete="username" required autofocus></label>
+    <label>Jelszó<input type="password" name="password" autocomplete="current-password" required></label>
+  {% endif %}
+  {% if error %}<div class="note bad">{{ error }}</div>{% endif %}
+  <button type="submit">{{ "Mentés és belépés" if first else "Belépés" }}</button>
+</form>
+</body>
+</html>
