@@ -2,7 +2,7 @@
 import logging
 
 from . import db, library
-from .arr import Library, Prowlarr, imdb_of, kind_of
+from .arr import DEFAULT_CATS, MOVIE, SERIES, Library, Prowlarr, imdb_of, kind_of
 
 log = logging.getLogger("balimedia.ingest")
 
@@ -20,11 +20,32 @@ def match(lib: Library, release: dict) -> tuple[dict, bool] | None:
     return item, bool(item.get("id"))
 
 
-def run(conn, prowlarr: Prowlarr, libs: dict[str, Library], indexer_ids) -> dict:
+def latest(prowlarr: Prowlarr, indexer_id: int, chosen: dict | None) -> list[dict]:
+    """Newest movies and newest series of one tracker, one call each, so each gets its own ~15–25 items.
+    `chosen` = the tracker's categories from the settings page ({"movie": [...], "series": [...]})."""
+    out = {}
+    for kind in (MOVIE, SERIES):
+        cats = (chosen or {}).get(kind) or DEFAULT_CATS[kind]
+        for rel in prowlarr.latest(indexer_id, cats):
+            out.setdefault(rel["guid"], rel)
+    return list(out.values())
+
+
+def native_lang(rel: dict, chosen: dict | None, language: str) -> str | None:
+    """`language` when the user marked this tracker's chosen categories as being in it and the release sits in one."""
+    if not (chosen and chosen.get("native") and language):
+        return None
+    picked = set(chosen.get(MOVIE) or []) | set(chosen.get(SERIES) or [])
+    return language if picked & {c["id"] for c in rel.get("categories", [])} else None
+
+
+def run(conn, prowlarr: Prowlarr, libs: dict[str, Library], indexer_ids, categories: dict | None = None,
+        language: str = "") -> dict:
     stats = {"seen": 0, "new": 0, "matched": 0, "unmatched": 0, "errors": 0}
     for indexer_id in indexer_ids:
+        chosen = (categories or {}).get(str(indexer_id))
         try:
-            releases = prowlarr.latest(indexer_id)
+            releases = latest(prowlarr, indexer_id, chosen)
         except Exception as e:  # one dead indexer must not stop the other
             log.warning("indexer %s failed: %s", indexer_id, e)
             stats["errors"] += 1
@@ -32,7 +53,12 @@ def run(conn, prowlarr: Prowlarr, libs: dict[str, Library], indexer_ids) -> dict
         for rel in releases:
             stats["seen"] += 1
             kind = kind_of(rel)
-            if kind is None or db.has_release(conn, rel["guid"]):
+            lang = native_lang(rel, chosen, language)
+            if kind is None:
+                continue
+            if db.has_release(conn, rel["guid"]):
+                if lang:  # stored before the categories were marked: fix it while it is still in the feed
+                    db.add_lang(conn, rel["guid"], lang)
                 continue
             stats["new"] += 1
             title_id = None
@@ -52,6 +78,8 @@ def run(conn, prowlarr: Prowlarr, libs: dict[str, Library], indexer_ids) -> dict
                     title_id = db.upsert_title(conn, kind, *found)
             stats["matched" if title_id else "unmatched"] += 1
             db.add_release(conn, rel, title_id)
+            if lang:
+                db.add_lang(conn, rel["guid"], lang)
         conn.commit()
 
     try:

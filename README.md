@@ -19,11 +19,13 @@ A Prowlarrban beállított trackereid **legfrissebb kiadásait** listázza, és 
 
 ## Telepítés
 
+Kész Docker image-ből fut (`ghcr.io/szentirmaybali/balimedia`, amd64 és arm64, tehát Raspberry Pi-n is). Elég a compose fájl:
+
 ```bash
-git clone https://github.com/szentirmaybali/balimedia.git
-cd balimedia
-cp .env.example .env      # nem kötelező, lásd lent
-docker compose up -d --build
+mkdir balimedia && cd balimedia
+curl -fsSLO https://raw.githubusercontent.com/szentirmaybali/balimedia/main/compose.yaml
+curl -fsSL https://raw.githubusercontent.com/szentirmaybali/balimedia/main/.env.example -o .env   # nem kötelező, lásd lent
+docker compose up -d
 ```
 
 Utána nyisd meg a `http://<a-gép-címe>:8095` oldalt. Ha a 8095-ös port foglalt, a `compose.yaml` fájlban a `ports` sorban írd át.
@@ -76,14 +78,18 @@ A balimedia a listákban a kiadás neve alapján szűr nyelvre. A **letöltést 
 
 ## Jó tudni
 
-- A Prowlarr egy lekéréskor trackerenként csak a legfrissebb kb. 15–25 kiadást adja vissza. Ha a lekérési gyakoriság sokkal ritkább 15 percnél, kiadások maradhatnak ki.
+- A Prowlarr egy lekéréskor trackerenként csak a legfrissebb kb. 15–25 kiadást adja vissza; a balimedia a filmeket és a sorozatokat külön kéri le. Ha a lekérési gyakoriság sokkal ritkább 15 percnél, kiadások maradhatnak ki.
+- Ha a trackered külön kategóriában tartja a magyar kiadásokat, a Beállításokban a tracker **kategóriák** listáiban válaszd ki csak azokat: így minden lekért kiadás magyar lesz, és több jut belőlük a listákba. Ha bepipálod, hogy *a kiválasztott kategóriák mind magyar nyelvűek*, az onnan jövő kiadások akkor is magyarnak számítanak, ha a nevükben nincs `HUN`.
 - Minden beállítás a `data/balimedia.db` fájlban van, az API-kulcsokkal együtt. A `.env` csak az első indításkor tölti ki a Beállításokat, később már nincs hatása. **A `data/` mappát és a `.env` fájlt ne oszd meg senkivel.**
-- Frissítés: `git pull && docker compose up -d --build`.
+- Frissítés: `docker compose pull && docker compose up -d`. A beállítások és az adatok a `data/` mappában maradnak.
 
 ## Fejlesztés
 
-A tesztek Dockerben futnak:
+A forráskód ebben a repóban van. Saját image építése és a tesztek:
 
 ```bash
+git clone https://github.com/szentirmaybali/balimedia.git && cd balimedia
 docker build -q -t balimedia . && docker run --rm balimedia python -m pytest -q
 ```
+
+A forrásból épített image futtatásához a `compose.yaml`-ban az `image:` sort cseréld `build: .`-ra.

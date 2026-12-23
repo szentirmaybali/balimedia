@@ -28,6 +28,7 @@ class Settings:
     sonarr_key: str = ""
     indexer_ids: tuple = ()
     tracker_short: dict = field(default_factory=dict)  # lowercase tracker name -> chip label
+    categories: dict = field(default_factory=dict)  # indexer id (str) -> {"movie": [cat ids], "series": [cat ids]}
     nfo_urls: dict = field(default_factory=dict)  # lowercase tracker name -> NFO page with {id}, e.g. https://x/nfo.php?id={id}
     poll_minutes: int = 15
     radarr_profile: int = 0
@@ -50,6 +51,20 @@ class Settings:
         return self.tracker_short.get(name) or name[:6]
 
 
+def category_options(indexer: dict) -> dict:
+    """Checkbox lists per kind for one tracker: the standard group (2000 / 5000 and its subcategories) plus every
+    category of the tracker's own. Prowlarr does not say whether a tracker's own category holds movies or series,
+    so those appear in both lists and the user decides."""
+    caps = (indexer.get("capabilities") or {}).get("categories") or []
+    own = [(c["id"], c["name"]) for c in caps if c["id"] >= 100000]
+    out = {}
+    for kind, top in (("movie", 2000), ("series", 5000)):
+        std = next((c for c in caps if c["id"] == top), None)
+        group = [(std["id"], std["name"])] + [(s["id"], s["name"]) for s in std.get("subCategories", [])] if std else []
+        out[kind] = group + sorted(own, key=lambda c: c[1].lower())
+    return out
+
+
 INTS = {"poll_minutes", "radarr_profile", "sonarr_profile", "min_resolution"}
 
 
@@ -59,7 +74,7 @@ def coerce(name: str, value):
         if isinstance(value, str):
             value = [v for v in value.replace(" ", "").split(",") if v]
         return tuple(int(v) for v in value)
-    if name in ("tracker_short", "nfo_urls"):
+    if name in ("tracker_short", "nfo_urls", "categories"):
         return json.loads(value) if isinstance(value, str) else dict(value)
     if name in INTS:
         return int(value or 0)

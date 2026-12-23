@@ -1,6 +1,6 @@
 services:
   balimedia:
-    build: .
+    image: ghcr.io/szentirmaybali/balimedia:latest  # update: docker compose pull && docker compose up -d
     container_name: balimedia
     restart: unless-stopped
     env_file:

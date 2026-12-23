@@ -6,6 +6,7 @@ import httpx
 
 MOVIE, SERIES = "movie", "series"
 CATEGORIES = (2000, 5000)  # Newznab: 2000 = movies, 5000 = TV
+DEFAULT_CATS = {MOVIE: [2000], SERIES: [5000]}  # when no tracker category is chosen on the settings page
 
 
 class Arr:
@@ -33,14 +34,14 @@ class Prowlarr(Arr):
     def indexers(self) -> list[dict]:
         return self.get("/api/v1/indexer")
 
-    def latest(self, indexer_id: int) -> list[dict]:
-        """Newest movie/TV releases of one indexer (empty query = latest)."""
+    def latest(self, indexer_id: int, categories=CATEGORIES) -> list[dict]:
+        """Newest releases of one indexer in these categories (empty query = latest). Capped at ~15–25 per call."""
         return self.get(
             "/api/v1/search",
             query="",
             type="search",
             indexerIds=indexer_id,
-            categories=list(CATEGORIES),
+            categories=list(categories),
         )
 
 

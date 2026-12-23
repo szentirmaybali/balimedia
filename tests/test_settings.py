@@ -109,6 +109,16 @@ def test_login_gate_and_settings_flow(monkeypatch, tmp_path):
                               "sonarr_url": "http://s:8989"})
     assert main.cfg.prowlarr_key == "k1"  # empty key field keeps the saved key
     assert "k1" not in c.get("/settings").text  # saved keys never go back to the browser
+    c.post("/settings", data={"prowlarr_url": "http://p:9696", "radarr_url": "http://r:7878", "sonarr_url": "http://s:8989",
+                              "indexers_shown": "1", "indexer": "1", "cat_1_series": ["100007", "100041"], "cat_1_movie": "2000",
+                              "catlang_1": "1"})
+    assert main.cfg.categories == {"1": {"series": [100007, 100041], "movie": [2000], "native": True}}
+    caps = {"categories": [{"id": 2000, "name": "Movies", "subCategories": []}, {"id": 5000, "name": "TV", "subCategories": []},
+                           {"id": 100007, "name": "Sorozat/Hun/SD"}, {"id": 100041, "name": "Sorozat/Hun/HD"}]}
+    monkeypatch.setattr(main, "_options", lambda v: {"indexers": [{"id": 1, "name": "TrackerA", "protocol": "x", "enable": True,
+                                                                  "capabilities": caps}]})
+    page = c.get("/settings").text
+    assert "sorozat: Sorozat/Hun/SD, Sorozat/Hun/HD" in page and 'name="cat_1_series" value="100041"' in page
 
     r = c.post("/logout", headers={"HX-Request": "true"})
     assert r.headers["HX-Redirect"] == "/login"
@@ -137,3 +147,14 @@ def test_older_install_picks_username_with_its_password(monkeypatch, tmp_path):
     c.post("/settings/password", data={"current": "regi-jelszo", "username": "bali2", "new": "", "new2": ""})
     assert config.get_raw(main.conn, "username") == "bali2"
     assert auth.check_password("regi-jelszo", config.get_raw(main.conn, "password_hash"))
+
+
+def test_category_options_put_tracker_categories_in_both_lists():
+    idx = {"capabilities": {"categories": [
+        {"id": 2000, "name": "Movies", "subCategories": [{"id": 2040, "name": "Movies/HD"}]},
+        {"id": 5000, "name": "TV", "subCategories": [{"id": 5040, "name": "TV/HD"}]},
+        {"id": 100041, "name": "Sorozat/Hun/HD"}, {"id": 100037, "name": "Film/Hun/1080p"}]}}
+    o = config.category_options(idx)
+    assert o["movie"] == [(2000, "Movies"), (2040, "Movies/HD"), (100037, "Film/Hun/1080p"), (100041, "Sorozat/Hun/HD")]
+    assert o["series"][:2] == [(5000, "TV"), (5040, "TV/HD")] and (100041, "Sorozat/Hun/HD") in o["series"]
+    assert config.category_options({}) == {"movie": [], "series": []}

@@ -35,6 +35,8 @@
     {% if opts.indexers is not none %}
       <input type="hidden" name="indexers_shown" value="1">
       <p class="hint">A Prowlarr indexerei. A kipipáltak friss filmjei és sorozatai jelennek meg; a rövid név a kártyák címkéje.
+        A kategóriák szűkítik, honnan jönnek a friss kiadások (például csak a tracker magyar sorozat-kategóriái): a filmek és
+        a sorozatok külön lekérést kapnak, mindkettő a legfrissebb kb. 15–25 kiadást adja.
         Az NFO-cím nem kötelező: a tracker NFO-oldala, <code>{id}</code> a kiadás azonosítója a tracker-oldal címéből
         (például <code>https://tracker.example/nfo.php?id={id}</code>). Kitöltve az adatlapon minőségi címkék jelennek meg;
         ehhez a Prowlarr config mappája is kell.</p>
@@ -47,6 +49,20 @@
           <label class="inline">címke<input name="short_{{ i.name|lower }}" value="{{ short(i.name) }}" maxlength="8"></label>
           <label class="inline nfo-url">NFO-cím<input name="nfo_{{ i.name|lower }}" value="{{ s.nfo_urls.get(i.name|lower, '') }}"
                  placeholder="https://…?id={id}" inputmode="url"></label>
+          {% set co = category_options(i) %}{% set mine = s.categories.get(i.id|string, {}) %}{% set nm = dict(co.movie + co.series) %}
+          <details class="cats">
+            <summary>kategóriák · film: {% for c in mine.movie or default_cats.movie %}{{ nm.get(c, c) }}{{ ", " if not loop.last }}{% endfor %} ·
+              sorozat: {% for c in mine.series or default_cats.series %}{{ nm.get(c, c) }}{{ ", " if not loop.last }}{% endfor %}{{ " · " ~ lang_label if mine.native and lang }}</summary>
+            {% for kind, label in (("movie", "Filmek"), ("series", "Sorozatok")) %}
+            <fieldset><legend>{{ label }}</legend><div class="cat-grid">
+              {% for cid, cname in co[kind] %}<label><input type="checkbox" name="cat_{{ i.id }}_{{ kind }}" value="{{ cid }}"
+                {{ "checked" if cid in (mine[kind] or default_cats[kind]) }}> {{ cname }}</label>{% endfor %}
+            </div></fieldset>
+            {% endfor %}
+            {% if lang %}<label class="check native"><input type="checkbox" name="catlang_{{ i.id }}" value="1" {{ "checked" if mine.native }}>
+              <span>A kiválasztott kategóriák mind {{ lang_label }} nyelvűek: az onnan jövő kiadások akkor is annak számítanak,
+                ha a nevükben nincs nyelvjelölés.</span></label>{% endif %}
+          </details>
         </div>
       {% else %}
         <div class="empty">a Prowlarrban nincs indexer</div>

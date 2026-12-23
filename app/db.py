@@ -197,6 +197,16 @@ def resolution(name: str, nfo: str | None) -> int:
     return (nfo and nfo_resolution(parse_nfo(nfo))) or resolution_of(name)
 
 
+def add_lang(conn, guid: str, lang: str) -> None:
+    """Mark a release as carrying `lang` (its tracker category says so, whatever the name says)."""
+    row = conn.execute("SELECT langs FROM releases WHERE guid = ?", (guid,)).fetchone()
+    if row is None:
+        return
+    have = [c for c in row[0].split(",") if c]
+    if lang not in have:
+        conn.execute("UPDATE releases SET langs = ? WHERE guid = ?", (f",{','.join(have + [lang])},", guid))
+
+
 def set_nfo(conn, guid: str, text: str) -> int:
     """Store the NFO and the resolution it implies; returns that resolution."""
     name = conn.execute("SELECT name FROM releases WHERE guid = ?", (guid,)).fetchone()[0]

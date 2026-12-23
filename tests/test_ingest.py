@@ -193,3 +193,41 @@ def test_release_state():
     assert db.release_state(series, {"episodes": "S04E06"}) == "queued"
     assert db.release_state(series, {"episodes": "S04E01"}) == "have"
     assert db.release_state({"kind": "series", "status": "new"}, {"episodes": "S01"}) == "get"
+
+
+def test_latest_asks_movies_and_series_separately_with_chosen_categories():
+    calls = []
+
+    def handler(req):
+        calls.append(sorted(int(c) for c in req.url.params.get_list("categories")))
+        return httpx.Response(200, json=[{"guid": "same", "title": "X"}, {"guid": f"g{len(calls)}", "title": "Y"}])
+
+    p = Prowlarr("http://p", "k", httpx.MockTransport(handler))
+    rels = ingest.latest(p, 1, {"series": [100007, 100041]})
+    assert calls == [[2000], [100007, 100041]]  # movies fall back to the standard group
+    assert [r["guid"] for r in rels] == ["same", "g1", "g2"]  # merged, no duplicates
+    calls.clear()
+    ingest.latest(p, 1, None)
+    assert calls == [[2000], [5000]]
+
+
+def test_marked_categories_count_as_our_language():
+    conn = db.connect(":memory:")
+    feed = [{"guid": "hu1", "indexer": "TrackerB", "title": "Capone 1080p REMUX", "imdbId": 0,
+             "categories": [{"id": 2040}, {"id": 165288}]}]
+
+    def handler(req):
+        if req.url.path == "/api/v1/search":
+            return httpx.Response(200, json=feed)
+        return httpx.Response(200, json={} if req.url.path.endswith("/parse") else [])
+
+    p = Prowlarr("http://p", "k", httpx.MockTransport(handler))
+    libs = {MOVIE: Library(MOVIE, "http://r", "k", httpx.MockTransport(handler)),
+            SERIES: Library(SERIES, "http://s", "k", httpx.MockTransport(handler))}
+    chosen = {"1": {"movie": [165288]}}
+    ingest.run(conn, p, libs, [1], chosen, "hu")
+    assert db.release(conn, "hu1")["langs"] == ",,"  # not marked: the name decides
+    chosen["1"]["native"] = True
+    ingest.run(conn, p, libs, [1], chosen, "hu")  # already stored: fixed on the next poll
+    assert db.release(conn, "hu1")["langs"] == ",hu,"
+    assert ingest.native_lang(feed[0], {"movie": [100037], "native": True}, "hu") is None  # other category

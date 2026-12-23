@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from . import auth, config, db, detect, grab, ingest, langs, library, nfo, seasons, tmdb
+from . import arr
 from .arr import MOVIE, SERIES, Library, Prowlarr
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -76,7 +77,7 @@ def poll_once() -> dict:
     if not cfg.configured:
         return {"new": 0, "matched": 0}
     with lock:
-        stats = ingest.run(conn, prowlarr, libs, cfg.indexer_ids)
+        stats = ingest.run(conn, prowlarr, libs, cfg.indexer_ids, cfg.categories, cfg.language)
     translate()
     refresh_collection()
     return stats
@@ -258,7 +259,7 @@ def settings_page(request: Request, draft: dict | None = None, message: str = ""
     return templates.TemplateResponse(request, "settings.html", {
         "page": "settings", "s": values, "saved_keys": {a: bool(getattr(cfg, f"{a}_key")) for a in (*APPS, "tmdb")},
         "draft_keys": {a: (draft or {}).get(f"{a}_key", "") for a in APPS}, "status": status,
-        "opts": _options(values), "langs": langs.LANGS, "monitor": MONITOR, "configured": cfg.configured,
+        "opts": _options(values), "category_options": config.category_options, "default_cats": arr.DEFAULT_CATS, "langs": langs.LANGS, "monitor": MONITOR, "configured": cfg.configured,
         "message": message, "error": error, "short": cfg.short, "username": _account()[0] or ""})
 
 
@@ -284,6 +285,15 @@ async def settings_save(request: Request):
                                    if k.startswith("short_") and str(v).strip()}
         values["nfo_urls"] = {k[4:]: str(v).strip() for k, v in form.items()
                               if k.startswith("nfo_") and "{id}" in str(v)}
+        cats: dict = {}
+        for k in {k for k in form.keys() if k.startswith("cat_")}:  # cat_<indexer id>_<movie|series>
+            _, iid, kind = k.split("_", 2)
+            if iid.isdigit() and kind in (MOVIE, SERIES):
+                cats.setdefault(iid, {})[kind] = sorted({int(v) for v in form.getlist(k) if str(v).isdigit()})
+        for k in form.keys():
+            if k.startswith("catlang_") and k[8:].isdigit():  # the tracker's chosen categories are all in our language
+                cats.setdefault(k[8:], {})["native"] = True
+        values["categories"] = cats
     for name in ("radarr_profile", "radarr_root", "sonarr_profile", "sonarr_root", "sonarr_monitor",
                  "min_resolution", "language", "poll_minutes"):
         if name in form:
