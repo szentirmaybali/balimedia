@@ -207,6 +207,26 @@ def add_lang(conn, guid: str, lang: str) -> None:
         conn.execute("UPDATE releases SET langs = ? WHERE guid = ?", (f",{','.join(have + [lang])},", guid))
 
 
+def nfo_todo(conn, indexers, limit: int) -> list:
+    """Releases whose NFO was never fetched, newest first: of visible titles, from trackers with an NFO page."""
+    names = [i.lower() for i in indexers]
+    if not names:
+        return []
+    return conn.execute(
+        "SELECT r.guid, r.info_url, r.indexer FROM releases r JOIN titles t ON t.id = r.title_id "
+        f"WHERE r.nfo IS NULL AND t.status != 'hidden' AND lower(r.indexer) IN ({','.join('?' * len(names))}) "
+        "ORDER BY r.published DESC LIMIT ?", (*names, limit)).fetchall()
+
+
+def nfo_resolutions(conn, guids) -> dict[str, int]:
+    """guid -> resolution, for the given releases whose NFO is stored."""
+    guids = [g for g in guids if g]
+    if not guids:
+        return {}
+    return dict(conn.execute(f"SELECT guid, resolution FROM releases WHERE nfo != '' AND guid IN "
+                             f"({','.join('?' * len(guids))})", guids).fetchall())
+
+
 def set_nfo(conn, guid: str, text: str) -> int:
     """Store the NFO and the resolution it implies; returns that resolution."""
     name = conn.execute("SELECT name FROM releases WHERE guid = ?", (guid,)).fetchone()[0]

@@ -44,6 +44,8 @@ VIDEO_CODECS = [("hevc", "HEVC"), ("h.265", "HEVC"), ("h265", "HEVC"), ("x265", 
 ART = re.compile(r"[█▓▒░▄▀▌▐■│┃║╟╢╠╣═─┌┐└┘├┤━]+")
 NUM = r"(?<![\w.\-])(\d{1,3}(?: \d{3})+|\d+(?:[.,]\d+)?)"
 RATE = re.compile(NUM + r"\s*(k|m)(?:bps|b/s|bit/s)\b", re.I)
+RANGE = re.compile(NUM + r"\s*[-–]\s*(\d{1,3}(?: \d{3})+|\d+(?:[.,]\d+)?)\s*(k|m)(?:bps|b/s|bit/s)\b", re.I)  # "19 736-29 719 kb/s"
+BITRATE = ("bitrate", "adatsebesseg", "bitrata")  # Hungarian NFOs: "Adatsebesség", "Bitráta"
 PAIR = re.compile(r"([A-Za-z](?:[A-Za-z0-9()/#.]| (?! ))*?)\s*(?:\.{2,}\s*:?|\.?\s*:(?!//))\s*")
 SECTION = re.compile(r"(?i)\b(video|audio|sound|text|subtitles?|subtitle\(s\)|feliratok?)(?=\d|\b)")
 
@@ -82,13 +84,20 @@ def _put(d, key, value):
         d[key] = value
 
 
+def _num(n, unit):
+    return round(float(n.replace(" ", "").replace(",", ".")) * (1000 if unit.lower() == "m" else 1))
+
+
 def rate(text):
     """kbit/s, or None."""
     m = RATE.search(text)
-    if not m:
-        return None
-    n = m.group(1).replace(" ", "").replace(",", ".")
-    return round(float(n) * (1000 if m.group(2).lower() == "m" else 1))
+    return _num(m.group(1), m.group(2)) if m else None
+
+
+def rate_range(text):
+    """(low, high) kbit/s of a range such as a series pack's episode averages, or None."""
+    m = RANGE.search(text)
+    return (_num(m.group(1), m.group(3)), _num(m.group(2), m.group(3))) if m else None
 
 
 def channels(text):
@@ -183,8 +192,12 @@ def parse(body):
                 continue
             if k in ("videocodec", "codecid") and section != "a":
                 _put(video, "codec", _codec(val, VIDEO_CODECS))
-            if k in ("bitrate", "videobitrate") and section in (None, "v"):
-                _put(video, "kbps", rate(val) or rate(val + " kbps"))
+            if (k in BITRATE or k == "videobitrate") and section in (None, "v") and not video.get("kbps"):
+                span = rate_range(val)
+                if span:
+                    video["kbps"], video["kbps_max"] = span
+                else:
+                    _put(video, "kbps", rate(val) or rate(val + " kbps"))
             if k in ("width", "height") and section == "v":
                 video[k] = re.sub(r"\D", "", val)
             if section == "v" and k in ("codec", "encoding", "format", "formatum"):
@@ -219,7 +232,7 @@ def parse(body):
                     _put(t, "codec", _codec(v, AUDIO_CODECS))
                 elif k in ("channels", "channel", "csatornak", "csatornakszama", "csatornaszam"):
                     _put(t, "ch", channels(v) or channels(v + " ch"))
-                elif k == "bitrate":
+                elif k in BITRATE:
                     _put(t, "kbps", rate(v) or rate(v + " kbps"))
     res = None
     if video.get("width") and video.get("height"):
@@ -229,7 +242,8 @@ def parse(body):
         res = f"{m.group(1)}×{m.group(2)}" if m else None
     tracks = [t for t in audio if any(t.get(x) for x in ("codec", "ch", "kbps"))]
     return {
-        "video": {k: v for k, v in (("res", res), ("codec", video.get("codec")), ("kbps", video.get("kbps"))) if v},
+        "video": {k: v for k, v in (("res", res), ("codec", video.get("codec")), ("kbps", video.get("kbps")),
+                                     ("kbps_max", video.get("kbps_max"))) if v},
         "audio": [{k: t.get(k) for k in ("lang", "codec", "ch", "kbps")} for t in tracks],
         "subs": list(dict.fromkeys(subs)),
     }
@@ -342,14 +356,25 @@ def _kbps(k) -> str:
     return f"{k / 1000:.1f}".replace(".", ",") + " Mbps" if k >= 1000 else f"{k} kbps"
 
 
+def video_rate(info: dict) -> str:
+    """The video bitrate for the detail page's Minőség column ('' when the NFO gives none)."""
+    v = info.get("video") or {}
+    if not v.get("kbps"):
+        return ""
+    if v.get("kbps_max"):
+        lo, hi = _kbps(v["kbps"]), _kbps(v["kbps_max"])
+        return f"{lo.split()[0]}–{hi}" if lo.split()[1] == hi.split()[1] else f"{lo}–{hi}"
+    return _kbps(v["kbps"])
+
+
 def labels(info: dict) -> list[tuple[str, str, str]]:
-    """(css class, heading, text) per label: video, every audio track, subtitles. Hungarian is "hu"; a Hungarian
+    """(css class, heading, text) per label: video (without its bitrate), every audio track, subtitles. Hungarian is "hu"; a Hungarian
     track with fewer channels than another language's best is also "weak"."""
     out = []
     v = info.get("video") or {}
-    if v:
-        out.append(("", "videó", " · ".join(filter(None, [v.get("res"), v.get("codec"),
-                                                          _kbps(v["kbps"]) if v.get("kbps") else None]))))
+    text = " · ".join(filter(None, [v.get("res"), v.get("codec")]))  # the bitrate goes to the Minőség column
+    if text:
+        out.append(("", "videó", text))
     other = max((_ch(t["ch"]) for t in info.get("audio", []) if t.get("lang") != "hu"), default=0)
     seen = set()
     for t in info.get("audio", []):

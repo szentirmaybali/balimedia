@@ -1,26 +1,43 @@
+# balimedia – a Prowlarr-trackereid friss kiadásai, egy kattintással a Radarrba / Sonarrba.
+# Indítás: docker compose up -d   ·   Frissítés: docker compose pull && docker compose up -d
+# Utána: http://<a-gép-címe>:8095 → fiók → Beállítások → Automatikus felismerés.
+
 services:
   balimedia:
-    image: ghcr.io/szentirmaybali/balimedia:latest  # update: docker compose pull && docker compose up -d
+    image: ghcr.io/szentirmaybali/balimedia:latest
     container_name: balimedia
     restart: unless-stopped
+    ports:
+      - 8095:8095            # foglalt a 8095? Csak a bal oldali számot írd át, pl. 8100:8095
     env_file:
       - path: .env
-        required: false  # optional: everything can be set on the Beállítások page
+        required: false      # a .env nem kötelező: minden beállítható a Beállítások oldalon
     environment:
-      # first-start defaults only (Beállítások page wins afterwards); the *arr containers publish their ports on the host
-      PROWLARR_URL: http://host.docker.internal:9696
-      SONARR_URL: http://host.docker.internal:8989
-      RADARR_URL: http://host.docker.internal:7878
       DB_PATH: /data/balimedia.db
+      # Kezdő címek az első indításhoz (utána a Beállítások oldal dönt): a gépen futó appok szokásos portjai
+      PROWLARR_URL: http://host.docker.internal:9696
+      RADARR_URL: http://host.docker.internal:7878
+      SONARR_URL: http://host.docker.internal:8989
     extra_hosts:
-      - host.docker.internal:host-gateway
+      - host.docker.internal:host-gateway   # így éri el a gépen futó Prowlarrt / Radarrt / Sonarrt
     volumes:
-      - ./data:/data
-      # Optional, read-only: the *arr apps' config folders (set PROWLARR_CONFIG etc. in .env).
-      # Prowlarr's: the tracker sessions for the NFO labels, and its API key. Radarr's / Sonarr's: their API keys.
-      # Unset = an empty folder: keys are pasted by hand and the NFO labels stay off.
+      # Minden sorban a kettőspont előtti rész a szervered mappája, ezt átírhatod (pl. /srv/balimedia:/data).
+      # A kettőspont utáni rész a konténer belső útvonala: azt ne írd át.
+      - ./data:/data         # beállítások és adatok (API-kulcsokkal együtt: ne oszd meg)
+      # Nem kötelező, csak olvasható: a Prowlarr, a Radarr és a Sonarr konfigurációs mappája
+      # (amelyikben a config.xml van). Az útvonalat a .env-ben add meg (PROWLARR_CONFIG stb.).
+      # Ebből olvassa ki az API-kulcsokat, a Prowlarréból az NFO-címkékhez a tracker-belépést.
+      # Ha nincs megadva, egy üres mappa kerül a helyére: a kulcsokat kézzel írod be, NFO-címke nem lesz.
       - ${PROWLARR_CONFIG:-./no-arr-config}:/arr-config/prowlarr:ro
       - ${RADARR_CONFIG:-./no-arr-config}:/arr-config/radarr:ro
       - ${SONARR_CONFIG:-./no-arr-config}:/arr-config/sonarr:ro
-    ports:
-      - 8095:8095
+    # Ha a Prowlarr / Radarr / Sonarr egy Docker-hálózatban fut, és nem ad ki portot a gépre,
+    # vedd ki a # jelet ennél a két sornál és a lenti networks: blokknál, és írd be a hálózat nevét
+    # (docker network ls). Ekkor a felismerés a konténernevükön is megtalálja őket (http://sonarr:8989).
+    # networks:
+    #   - arr
+
+# networks:
+#   arr:
+#     external: true
+#     name: a-hálózat-neve

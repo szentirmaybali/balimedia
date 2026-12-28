@@ -125,10 +125,40 @@ def browser_url(api_url: str, host: str | None) -> str:
     return api_url.rstrip("/")
 
 
+NFO_PER_POLL, NFO_PAUSE_S = 20, 2  # gentle on the trackers: the backlog clears over a few hours
+
+
+def fill_nfos() -> int:
+    """Fetch a few never-read NFOs after each poll, newest first, so the lists judge resolution by the NFO
+    without anyone opening the detail page. Stops at the first release it cannot read (session, tracker down)."""
+    if not cfg.configured or not cfg.nfo_urls:
+        return 0
+    with lock:
+        todo = db.nfo_todo(conn, cfg.nfo_urls, NFO_PER_POLL * 10)
+    done = 0
+    for guid, info_url, indexer in todo:
+        template = cfg.nfo_urls.get(indexer.lower())
+        if not nfo.page_of(info_url, template):
+            continue  # no tracker page id: nothing to fetch, and no reason to stop
+        if done >= NFO_PER_POLL or stop.is_set():
+            break
+        text = nfo.fetch(info_url, indexer, template)
+        if text is None:
+            break
+        with lock:
+            db.set_nfo(conn, guid, text)
+        done += 1
+        stop.wait(NFO_PAUSE_S)
+    if done:
+        log.info("nfo filled: %d", done)
+    return done
+
+
 def poller() -> None:
     while not stop.is_set():
         try:
             poll_once()
+            fill_nfos()
         except Exception:
             log.exception("poll crashed")
         wake.wait(max(cfg.poll_minutes, 5) * 60)
@@ -376,6 +406,14 @@ def current_tracker(request: Request) -> str:
         return value if value in db.trackers(conn) else ""
 
 
+def new_episode_count(request: Request) -> int:
+    """Episodes on the Új részek page (same tracker filter), shown next to its menu label."""
+    return sum(len(t["new_eps"]) for t in titles(kind=SERIES, statuses=IN_LIBRARY, tracker=current_tracker(request)))
+
+
+templates.env.globals["new_episode_count"] = new_episode_count  # rendered outside `lock`
+
+
 def page(request: Request, template: str, ctx: dict):
     tracker = current_tracker(request)
     with lock:
@@ -432,7 +470,8 @@ def detail(request: Request, title_id: int):
         rels = db.releases_of(conn, title_id)
     for r in rels:
         r["state"] = db.release_state(t, r)
-        r["labels"] = nfo.labels(nfo.parse(r["nfo"])) if r["nfo"] else []
+        info = nfo.parse(r["nfo"]) if r["nfo"] else {}
+        r["labels"], r["rate"] = (nfo.labels(info) if info else []), nfo.video_rate(info)
     disk, sources = None, []
     if t["status"] in IN_LIBRARY:
         try:
@@ -462,7 +501,8 @@ def release_nfo(request: Request, guid: str, i: int = 0):
             with lock:
                 r["resolution"] = db.set_nfo(conn, guid, text)
         r["nfo"] = text
-    r["labels"] = nfo.labels(nfo.parse(r["nfo"])) if r["nfo"] else []
+    info = nfo.parse(r["nfo"]) if r["nfo"] else {}
+    r["labels"], r["rate"] = (nfo.labels(info) if info else []), nfo.video_rate(info)
     return templates.TemplateResponse(request, "nfo.html", {"r": r, "failed": r["nfo"] is None, "i": i, "fresh": True})
 
 
@@ -614,13 +654,20 @@ def season_releases(t: dict) -> list[dict]:
     """Tracker releases of every season of a series; cached for 10 minutes (a full search takes ~20 s)."""
     hit = _season_cache.get(t["id"])
     if hit and time.monotonic() - hit[0] < SEASON_CACHE_S:
-        return hit[1]
+        return with_nfo_res(hit[1])
     with lock:
         item = json.loads(db.get_title(conn, t["id"])["lookup_json"])
     numbers = [s["seasonNumber"] for s in item.get("seasons", []) if s.get("seasonNumber")]
     found = prowlarr.search_seasons(t["title"], numbers, cfg.indexer_ids)
     _season_cache[t["id"]] = (time.monotonic(), found)
-    return found
+    return with_nfo_res(found)
+
+
+def with_nfo_res(found: list[dict]) -> list[dict]:
+    """Season search results, each with the NFO's resolution (`nfo_res`) when we stored its NFO."""
+    with lock:
+        known = db.nfo_resolutions(conn, [r.get("guid") for r in found])
+    return [dict(r, nfo_res=known[r["guid"]]) if r.get("guid") in known else r for r in found]
 
 
 def _season_view(request: Request, t: dict, message: str = "", error: str = ""):

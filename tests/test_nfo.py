@@ -12,7 +12,7 @@ from app.nfo import extract, labels, page_of, parse
 DIR = Path(__file__).parent / "nfo"
 # file: (resolution, video codec, video kbit/s, ["lang codec channels kbit/s" per audio track], subtitle languages)
 EXPECTED = {
-    "a_1350019": ["1912×1072", "H.264", None, ["hu AC3 2.0 -", "es AC3 5.1 -"], []],
+    "a_1350019": ["1912×1072", "H.264", 5072, ["hu AC3 2.0 192", "es AC3 5.1 384"], []],  # Hungarian keys: "Adatsebesseg"
     "a_1350020": ["1920×1080", None, 7054, ["hu AAC 2.0 127", "en AAC 2.0 127"], []],
     "a_1350036": ["1920×820", "H.264", 11000, ["hu AC3 5.1 448", "fr AC3 5.1 448"], ["hu", "fr", "en"]],
     "a_1350063": ["1920×1080", "H.264", 7976, ["ko E-AC3 2.0 224"], ["ko", "en", "cs", "de", "es", "fr", "hu", "it", "ja", "pl"]],
@@ -60,12 +60,23 @@ def test_labels():
             "audio": [{"lang": "hu", "codec": "AAC", "ch": "2.0", "kbps": 185},
                       {"lang": "fr", "codec": "AC3", "ch": "5.1", "kbps": 640}],
             "subs": ["hu", "fr", "en", "cs", "de", "es", "it", "pl"]}
-    assert labels(info) == [("", "videó", "1280×692 · H.264 · 7,7 Mbps"),
+    assert labels(info) == [("", "videó", "1280×692 · H.264"),  # the bitrate is shown in the Minőség column
                             ("hu weak", "hang", "HU AAC 2.0 · 185 kbps"), ("", "hang", "FR AC3 5.1 · 640 kbps"),
                             ("hu", "felirat", "HU"), ("", "felirat", "FR, EN, CS, DE, ES +2")]
     same = {"audio": [{"lang": "hu", "ch": "5.1"}, {"lang": "en", "ch": "5.1"}, {"lang": "en", "ch": "5.1"}]}
     assert labels(same) == [("hu", "hang", "HU 5.1"), ("", "hang", "EN 5.1")]  # not weaker; duplicate dropped
     assert labels(parse("")) == []
+    assert labels({"video": {"kbps": 5000}}) == []  # bitrate alone: no empty video label
+
+
+def test_video_bitrate_for_the_quality_column():
+    assert nfo.video_rate({"video": {"kbps": 7743}}) == "7,7 Mbps" and nfo.video_rate({}) == ""
+    pack = parse("VIDEO\nKodek            : AVC\nBitrata          : 19 736-29 719 kb/s (epizodatlagok)\n"
+                 "HANG\n1. sav - Magyar  : AC-3 2.0 / 48 kHz / 192 kb/s")
+    assert (pack["video"]["kbps"], pack["video"]["kbps_max"]) == (19736, 29719)
+    assert nfo.video_rate(pack) == "19,7–29,7 Mbps"
+    assert nfo.video_rate({"video": {"kbps": 800, "kbps_max": 1200}}) == "800 kbps–1,2 Mbps"
+    assert nfo.rate_range("2 862-3 867 kb/s") == (2862, 3867) and nfo.rate_range("640 kb/s") is None
 
 
 def test_page_and_extract():
@@ -116,3 +127,41 @@ def test_resolution_from_nfo_beats_name():
     conn = db.connect(":memory:")
     db.add_release(conn, {"guid": "g", "title": "X.2160p.WEB"}, None)
     assert db.set_nfo(conn, "g", "Video: 1920x1080") == 1080 and db.release(conn, "g")["resolution"] == 1080
+
+
+def test_poller_fills_nfos_newest_first_and_stops_on_failure(monkeypatch, tmp_path):
+    from app import config, db
+    for var in config.ENV.values():
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "t.db"))
+    import importlib
+    import app.main as main
+    main = importlib.reload(main)
+    monkeypatch.setattr(main, "cfg", config.Settings(
+        prowlarr_key="a", radarr_key="b", sonarr_key="c", indexer_ids=(1,), radarr_profile=7, radarr_root="/m",
+        sonarr_profile=7, sonarr_root="/t", nfo_urls={"trackera": "https://tracker.example/nfo?id={id}"}))
+    monkeypatch.setattr(main, "NFO_PAUSE_S", 0)
+    with main.lock:
+        tid = db.upsert_title(main.conn, "movie", {"tmdbId": 1, "title": "Film"}, in_library=False)
+        hidden = db.upsert_title(main.conn, "movie", {"tmdbId": 2, "title": "Rejtett"}, in_library=False)
+        main.conn.execute("UPDATE titles SET status = 'hidden' WHERE id = ?", (hidden,))
+        for guid, title, day, url, indexer in [
+                ("old", tid, "01", "https://tracker.example/d?id=1", "TrackerA"),
+                ("new", tid, "03", "https://tracker.example/d?id=2", "TrackerA"),
+                ("noid", tid, "04", "https://tracker.example/d", "TrackerA"),   # no tracker page id: skipped
+                ("other", tid, "05", "https://b.example/d?id=3", "TrackerB"),   # no NFO page set: not asked
+                ("hid", hidden, "06", "https://tracker.example/d?id=4", "TrackerA")]:
+            db.add_release(main.conn, {"guid": guid, "indexer": indexer, "title": "Film.2026.UHD.BluRay.HUN-X",
+                                       "publishDate": f"2026-12-{day}T10:00:00Z", "infoUrl": url}, title)
+    asked = []
+
+    def fake_fetch(info_url, indexer, template):
+        asked.append(info_url[-1])
+        return None if info_url.endswith("id=1") else "Video\nWidth..: 1 920 pixels\nHeight..: 800 pixels\n"
+
+    monkeypatch.setattr(nfo, "fetch", fake_fetch)
+    assert main.fill_nfos() == 1 and asked == ["2", "1"]  # newest first; the failure on id=1 ends the round
+    with main.lock:
+        rows = dict(main.conn.execute("SELECT guid, resolution FROM releases WHERE nfo IS NOT NULL").fetchall())
+        assert rows == {"new": 1080}  # the NFO's picture size replaced the name's UHD
+        assert db.nfo_resolutions(main.conn, ["new", "old", None]) == {"new": 1080}

@@ -191,3 +191,11 @@ def test_request_selection_pushes_our_release_when_sonarr_cannot_see_the_season(
     assert pushed[0]["indexer"] == "TrackerA (Prowlarr)" and pushed[0]["indexerId"] == 3
     assert pushed[0]["downloadUrl"] == "http://prowlarr:9696/Eureka.S01.2160p.HUN-B"  # Sonarr's address of Prowlarr
     assert [p["title"] for p in picks] == ["Eureka.S01.1080p.HUN-C"]
+
+
+def test_stored_nfo_resolution_beats_the_name():
+    # names say UHD and 1080p, the stored NFOs say 1080p and 720p
+    found = [dict(rel("Eureka.S01.UHD.BluRay.HUN-X"), nfo_res=1080), dict(rel("Eureka.S02.1080p.HUN-X"), nfo_res=720)]
+    (s1,) = seasons.availability(found, {"title": "Eureka"}, 1080, "hu", "", None)  # S02: 720p by its NFO, dropped
+    assert s1["season"] == 1 and s1["pack_offers"][0]["res"] == 1080 and s1["offered"]
+    assert seasons.res_of(rel("Eureka.S01.2160p.HUN-X")) == 2160  # no NFO stored: the name decides

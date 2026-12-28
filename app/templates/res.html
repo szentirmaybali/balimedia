@@ -1,1 +1,1 @@
-<span id="res-{{ i }}" class="q{{ r.resolution }}"{% if oob %} hx-swap-oob="true"{% endif %}>{{ r.resolution ~ "p" if r.resolution else "?" }}</span>
+<span id="res-{{ i }}" class="q{{ r.resolution }}"{% if oob %} hx-swap-oob="true"{% endif %}>{{ r.resolution ~ "p" if r.resolution else "?" }}{% if r.rate %}<small class="rate">{{ r.rate }}</small>{% endif %}</span>

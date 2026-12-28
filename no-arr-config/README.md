@@ -1,1 +1,1 @@
-Intentionally empty. compose.yaml mounts this folder when PROWLARR_CONFIG / RADARR_CONFIG / SONARR_CONFIG are not set.
+Szándékosan üres. A compose.yaml ezt a mappát csatolja be, ha a PROWLARR_CONFIG / RADARR_CONFIG / SONARR_CONFIG nincs megadva.

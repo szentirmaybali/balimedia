@@ -158,3 +158,24 @@ def test_category_options_put_tracker_categories_in_both_lists():
     assert o["movie"] == [(2000, "Movies"), (2040, "Movies/HD"), (100037, "Film/Hun/1080p"), (100041, "Sorozat/Hun/HD")]
     assert o["series"][:2] == [(5000, "TV"), (5040, "TV/HD")] and (100041, "Sorozat/Hun/HD") in o["series"]
     assert config.category_options({}) == {"movie": [], "series": []}
+
+
+def test_menu_counts_new_episodes(monkeypatch, tmp_path):
+    for var in config.ENV.values():
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "t.db"))
+    import importlib
+    import app.main as main
+    main = importlib.reload(main)
+    from fastapi.testclient import TestClient
+    c = TestClient(main.app, follow_redirects=False)
+    c.post("/login", data={"username": "bali", "password": "jelszo-123", "password2": "jelszo-123"})
+    assert 'class="count"' not in c.get("/settings").text  # nothing new: no brackets
+
+    with main.lock:
+        tid = db.upsert_title(main.conn, "series", {"tvdbId": 1, "title": "Lawmen"}, in_library=True)
+        db.add_release(main.conn, {"guid": "g1", "indexer": "TrackerA", "title": "Lawmen.S01.1080p.WEB.HUN-X"}, tid)
+        db.add_release(main.conn, {"guid": "g2", "indexer": "TrackerB", "title": "Lawmen.S02E01.1080p.WEB.HUN-X"}, tid)
+        db.set_library_state(main.conn, tid, "have", arr_id=1, missing=["S01E02", "S01E03", "S02E01"])
+    assert '<span class="count">(03)</span>' in c.get("/settings").text
+    assert '<span class="count">(02)</span>' in c.get("/settings?tracker=TrackerA").text  # follows the tracker filter

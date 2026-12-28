@@ -6,10 +6,15 @@ from .arr import ep_codes, resolution_of, same_series
 from .langs import matches
 
 
+def res_of(r: dict) -> int:
+    """The NFO's resolution when we stored the release's NFO (`nfo_res`), else the name's."""
+    return r.get("nfo_res") or resolution_of(r["title"])
+
+
 def _qualifies(r: dict, title: dict, min_res: int, language: str, tracker: str) -> bool:
     name = r["title"]
     return (same_series(name, title["title"], title.get("year"), title.get("imdb"), r.get("imdbId") or 0)
-            and resolution_of(name) >= min_res and matches(name, language)
+            and res_of(r) >= min_res and matches(name, language)
             and (not tracker or r.get("indexer", "").lower() == tracker.lower()))
 
 
@@ -18,7 +23,7 @@ def candidates(releases: list[dict], title: dict, min_res: int, language: str, t
     """Our own search results that carry `code` (a pack 'S01' or an episode 'S01E02'), best resolution
     first, then most seeders: what to hand to Sonarr when its own search cannot see that season."""
     ok = [r for r in releases if _qualifies(r, title, min_res, language, tracker) and code in ep_codes(r["title"])]
-    return sorted(ok, key=lambda r: (resolution_of(r["title"]), r.get("seeders") or 0), reverse=True)
+    return sorted(ok, key=lambda r: (res_of(r), r.get("seeders") or 0), reverse=True)
 
 
 def availability(releases: list[dict], title: dict, min_res: int, language: str, tracker: str,
@@ -52,7 +57,7 @@ def _availability(releases: list[dict], title: dict, min_res: int, language: str
             continue
         for c in ep_codes(name):
             s = int(c[1:3])
-            entry = {"tracker": r.get("indexer", ""), "res": resolution_of(name), "seeders": r.get("seeders") or 0}
+            entry = {"tracker": r.get("indexer", ""), "res": res_of(r), "seeders": r.get("seeders") or 0}
             if len(c) == 3:  # season pack
                 seasons[s]["packs"].append(entry)
             else:

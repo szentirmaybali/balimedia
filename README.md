@@ -8,6 +8,7 @@ A Prowlarrban beállított trackereid **legfrissebb kiadásait** listázza, és 
 - **Új részek:** azok a sorozatrészek, amelyek hiányoznak a könyvtáradból, és megjelentek a trackeren.
 - **Saját média:** ami már megvan a lemezen.
 - **NFO-címkék:** az adatlapon minden kiadásnál látszik a videó (felbontás, kodek, bitráta), a hangsávok és a feliratok, a kiadás NFO-jából kiolvasva (lásd lent).
+- **Új részek (03):** a menüben zárójelben látszik, hány új rész vár letöltésre.
 - A felület magyar, és mobilon is használható.
 
 ## Mi kell hozzá
@@ -55,7 +56,13 @@ A balimedia csak olvassa ezeket a mappákat, írni nem tud beléjük. Ha egy app
 4. **Letöltési cél:** válaszd ki a Radarr és a Sonarr minőségprofilját és gyökérmappáját. Ehhez lásd a következő részt.
 5. **Mentés.** Az első lekérés azonnal elindul, utána 15 percenként fut.
 
-Ha a Prowlarr, a Radarr vagy a Sonarr ugyanabban a Docker-hálózatban fut, mint a balimedia, a cím lehet a konténer neve is, például `http://sonarr:8989`.
+### Ha az appok Docker-hálózatban futnak
+
+A balimedia alapból a gépen keresztül éri el a Prowlarrt, a Radarrt és a Sonarrt (`host.docker.internal`), ehhez az appoknak ki kell adniuk a portjukat a gépre. Ha nem adják ki, mert egy közös Docker-hálózatban futnak:
+
+1. Nézd meg a hálózat nevét: `docker network ls`.
+2. A `compose.yaml` végén vedd ki a `#` jelet a `networks:` soroknál (a szolgáltatásnál és a fájl végén), és írd be a hálózat nevét.
+3. `docker compose up -d`, majd a Beállításokban újra *Automatikus felismerés*: a konténernevükön találja meg őket, például `http://sonarr:8989`.
 
 ## NFO-címkék
 
@@ -64,7 +71,7 @@ Az adatlap a kiadás NFO-jából olvassa ki a videó, a hang és a felirat adata
 1. A Prowlarr konfigurációs mappája legyen becsatolva (`PROWLARR_CONFIG`). A balimedia a tracker belépését abból veszi, amelyet a Prowlarr már tárol, ezért nem lép be külön.
 2. A Beállításokban a trackernél add meg az **NFO-címet**: a tracker azon oldalát, amely egy kiadás NFO-ját mutatja, `{id}`-vel a kiadás azonosítója helyén. Az azonosító a tracker kiadásoldalának címében szereplő `id=` érték. Például: `https://tracker.example/nfo.php?id={id}`.
 
-Az NFO-t kiadásonként egyszer, az adatlap megnyitásakor tölti le, és elmenti. Ha az NFO megadja a képméretet, a kiadás felbontását is abból veszi, mert az pontosabb a fájlnévnél.
+Az NFO-t kiadásonként egyszer tölti le, és elmenti: az adatlap megnyitásakor, illetve minden lekérés után a háttérben legfeljebb 20 újat, a legfrissebbekkel kezdve, hogy a listák is a pontos felbontással szűrjenek. A videó bitrátája az adatlap Minőség oszlopában látszik. Ha az NFO megadja a képméretet, a kiadás felbontását is abból veszi, mert az pontosabb a fájlnévnél.
 
 ## Csak magyar hangú letöltés: a minőségprofil
 

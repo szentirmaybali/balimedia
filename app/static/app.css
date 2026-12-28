@@ -58,6 +58,7 @@ aside.side nav { gap:.2rem; padding:.8rem 0; }
 aside.side nav a { position:relative; display:flex; align-items:center; gap:.8rem; min-height:2.75rem; padding:.62rem .85rem;
   border-radius:var(--radius-sm); color:var(--muted); font-size:1rem; font-weight:500;
   border:1px solid transparent; transition:color .2s, background .2s, border-color .2s; }
+aside.side nav a .count { font-family:var(--font-mono); font-size:.85em; color:var(--accent); }
 aside.side nav a:hover { color:var(--text); background:rgba(255,255,255,.03); }
 aside.side nav a.on { color:var(--accent); background:rgba(var(--accent-rgb),.07); border-color:rgba(var(--accent-rgb),.22); }
 aside.side nav a.on::before { content:""; position:absolute; left:-1rem; top:22%; bottom:22%; width:3px;
@@ -196,6 +197,7 @@ td.mono { font:.875rem var(--font-mono); color:var(--muted); word-break:normal; 
 td[data-label]::before { content:attr(data-label); display:block; font-size:.75rem; color:var(--muted-2); }
 td a:hover { color:var(--accent-2); } tr.low td { opacity:.4; }
 /* NFO quality labels under a release name (detail page) */
+.rate { display:block; margin-top:.15rem; font-size:.75rem; font-weight:400; color:var(--muted); white-space:nowrap; }
 .nfo { display:flex; flex-wrap:wrap; gap:.35rem .5rem; margin-top:.45rem; font:.75rem var(--font-mono); color:var(--muted); word-break:normal; }
 .nfo:empty { display:none; }
 .nfo b { font-weight:500; color:var(--muted-2); margin-right:.35rem; }

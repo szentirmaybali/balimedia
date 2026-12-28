@@ -28,7 +28,7 @@
     <svg viewBox="0 0 24 24" aria-hidden="true"><path class="bars" d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="x" d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
   <nav id="menu">
     {% for key, href, label in [("discover","/","Felfedezés"),("episodes","/episodes","Új részek"),("movies","/movies","Filmek"),("series","/series","Sorozatok"),("requests","/requests","Letöltésre vár"),("hidden","/hidden","Elrejtve"),("settings","/settings","Beállítások")] %}
-      <a href="{{ href }}" class="{{ 'on' if page == key }}"><svg viewBox="0 0 24 24">{{ icons[key]|safe }}</svg>{{ label }}</a>
+      <a href="{{ href }}" class="{{ 'on' if page == key }}"><svg viewBox="0 0 24 24">{{ icons[key]|safe }}</svg><span>{{ label }}{% if key == "episodes" %}{% set n = new_episode_count(request) %}{% if n %} <span class="count">({{ "%02d"|format(n) }})</span>{% endif %}{% endif %}</span></a>
     {% endfor %}
   </nav>
   <div class="side-foot">
