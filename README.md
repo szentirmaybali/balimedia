@@ -8,6 +8,7 @@ A Prowlarrban beállított trackereid **legfrissebb kiadásait** listázza, és 
 - **Új részek:** azok a sorozatrészek, amelyek hiányoznak a könyvtáradból, és megjelentek a trackeren.
 - **Saját média:** ami már megvan a lemezen.
 - **NFO-címkék:** az adatlapon minden kiadásnál látszik a videó (felbontás, kodek, bitráta), a hangsávok és a feliratok, a kiadás NFO-jából kiolvasva (lásd lent).
+- **Lejátszás a Jellyfinben:** a lemezen lévő filmek és sorozatok adatlapján egy gomb új lapon megnyitja a címet a Jellyfinben (ehhez a Beállításokban egy Jellyfin API-kulcs kell).
 - **Új részek (03):** a menüben zárójelben látszik, hány új rész vár letöltésre.
 - A felület magyar, és mobilon is használható.
 
@@ -17,6 +18,7 @@ A Prowlarrban beállított trackereid **legfrissebb kiadásait** listázza, és 
 - **Prowlarr**, benne a trackereiddel (indexerekkel).
 - **Radarr** (filmek) és **Sonarr** (sorozatok).
 - Nem kötelező: egy [TMDB API-kulcs](https://www.themoviedb.org/settings/api), ha magyar leírásokat szeretnél.
+- Nem kötelező: **Jellyfin** és egy API-kulcs hozzá (Vezérlőpult → API-kulcsok), ha az adatlapról akarod indítani a lejátszást.
 
 ## Telepítés
 
@@ -66,10 +68,9 @@ A balimedia alapból a gépen keresztül éri el a Prowlarrt, a Radarrt és a So
 
 ## NFO-címkék
 
-Az adatlap a kiadás NFO-jából olvassa ki a videó, a hang és a felirat adatait. Ehhez két dolog kell:
+Az adatlap a kiadás NFO-jából olvassa ki a videó, a hang és a felirat adatait. Ehhez a Prowlarr konfigurációs mappája legyen becsatolva (`PROWLARR_CONFIG`): a balimedia a tracker belépését abból veszi, amelyet a Prowlarr már tárol, ezért nem lép be külön.
 
-1. A Prowlarr konfigurációs mappája legyen becsatolva (`PROWLARR_CONFIG`). A balimedia a tracker belépését abból veszi, amelyet a Prowlarr már tárol, ezért nem lép be külön.
-2. A Beállításokban a trackernél add meg az **NFO-címet**: a tracker azon oldalát, amely egy kiadás NFO-ját mutatja, `{id}`-vel a kiadás azonosítója helyén. Az azonosító a tracker kiadásoldalának címében szereplő `id=` érték. Például: `https://tracker.example/nfo.php?id={id}`.
+Az **NFO-címet** (a tracker azon oldalát, amely egy kiadás NFO-ját mutatja) a balimedia **magától megkeresi** a tracker egy kiadásoldalán, és kitölti a Beállításokban, amint figyeli a trackert. A Beállításokban a *Keresés* gombbal azonnal is kérheted. Ha nem találja, kézzel is megadhatod: `{id}` a kiadás száma a tracker-oldal címéből, például `https://tracker.example/nfo.php?id={id}`. A *Próba* gomb mentés előtt beolvas egy NFO-t a beírt címmel.
 
 Az NFO-t kiadásonként egyszer tölti le, és elmenti: az adatlap megnyitásakor, illetve minden lekérés után a háttérben legfeljebb 20 újat, a legfrissebbekkel kezdve, hogy a listák is a pontos felbontással szűrjenek. A videó bitrátája az adatlap Minőség oszlopában látszik. Ha az NFO megadja a képméretet, a kiadás felbontását is abból veszi, mert az pontosabb a fájlnévnél.
 

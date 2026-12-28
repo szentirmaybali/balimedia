@@ -12,6 +12,7 @@
     <button class="ghost" hx-post="/titles/{{ t.id }}/new?view=detail" hx-target="#actions" hx-swap="outerHTML">Visszaállít</button>
   {% else %}
     <span class="tag {{ t.status }}">{{ "Könyvtárban" if t.status == "have" else "Letöltésre vár" }}{{ " · " ~ t.file_res ~ "p" if t.kind == "movie" and t.file_res }}{{ " · új rész: " ~ t.new_eps|join(", ") if t.new_eps }}</span>
+    {% if t.status == "have" and jellyfin_on %}<span hx-get="/titles/{{ t.id }}/play" hx-trigger="load" hx-swap="outerHTML"></span>{% endif %}
     {% if t.kind == "movie" and t.status == "have" and t.arr_id %}
     <button class="ghost" hx-post="/titles/{{ t.id }}/search" hx-swap="outerHTML" hx-disabled-elt="this"
             title="A Radarr újra keres, és lecseréli a fájlt, ha a minőségprofil jobbat enged">Jobb minőség keresése</button>

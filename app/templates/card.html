@@ -3,7 +3,7 @@
     {% if t.poster %}<img src="{{ t.poster }}" alt="" loading="lazy" onerror="this.remove()">{% endif %}
     <span class="noposter">{{ t.title }}</span>
   </a>
-  <span class="pill {{ t.kind }}">{{ "film" if t.kind == "movie" else "sorozat" }}</span>
+  <span class="pill {{ t.kind }}">{{ "film" if t.kind == "movie" else "sorozat" }}{% if t.run and t.run.cls in ("end", "cancel") %}<i class="run-dot {{ t.run.cls }}" aria-label="{{ t.run.label }}"></i>{% endif %}</span>
   {% if t.new_eps %}<span class="status newep" title="Új rész a trackeren"><svg viewBox="0 0 24 24"><path d="M12 6v8m0 4v.5" fill="none" stroke="#041018" stroke-width="3" stroke-linecap="round"/></svg></span>
   {% elif t.status == "have" %}<span class="status have" title="Megvan"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="#041018" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
   {% elif t.status == "requested" %}<span class="status requested" title="Letöltésre vár"><svg viewBox="0 0 24 24"><path d="M12 7v5l3 2" fill="none" stroke="#041018" stroke-width="3" stroke-linecap="round"/></svg></span>{% endif %}
@@ -17,7 +17,7 @@
   <div class="over">
     <a href="/title/{{ t.id }}">
       <div class="yr">{{ t.year or "" }}{% if t.rating %} · ★ {{ t.rating }}{% endif %}</div>
-      <h3>{{ t.title }}</h3>
+      <h3>{{ t.name }}</h3>
       <p>{{ t.overview or "" }}</p>
     </a>
     {% if error %}<div class="err">{{ error }}</div>{% endif %}

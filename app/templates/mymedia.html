@@ -19,7 +19,7 @@
         </div>
         {% if i.kind == "series" %}<span class="chip">{{ i.eps_have }}/{{ i.eps_total }} rész</span>{% endif %}
       </div>
-      <div class="over"><div class="yr">{{ i.year or "" }} · bekerült {{ (i.added or "")[:10] }}</div><h3>{{ i.title }}</h3>
+      <div class="over"><div class="yr">{{ i.year or "" }} · bekerült {{ (i.added or "")[:10] }}</div><h3>{{ i.title|noyear(i.year) }}</h3>
         <p>adatlap →</p></div>
     </a>
     {% endfor %}

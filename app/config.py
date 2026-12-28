@@ -14,8 +14,9 @@ ENV = {
     "sonarr_profile": "SONARR_QUALITY_PROFILE_ID", "sonarr_root": "SONARR_ROOT",
     "sonarr_monitor": "SONARR_MONITOR", "min_resolution": "MIN_RESOLUTION", "language": "LANGUAGE",
     "tmdb_key": "TMDB_API_KEY",
+    "jellyfin_url": "JELLYFIN_URL", "jellyfin_key": "JELLYFIN_API_KEY",
 }
-SECRETS = ("prowlarr_key", "radarr_key", "sonarr_key", "tmdb_key")
+SECRETS = ("prowlarr_key", "radarr_key", "sonarr_key", "tmdb_key", "jellyfin_key")
 
 
 @dataclass
@@ -39,6 +40,8 @@ class Settings:
     min_resolution: int = 1080
     language: str = "hu"  # code from langs.LANGS, "" = any language; also the language of the overviews
     tmdb_key: str = ""  # optional: translated overviews from TMDB
+    jellyfin_url: str = "http://host.docker.internal:8096"  # optional: the Lejátszás button on the detail page
+    jellyfin_key: str = ""
 
     @property
     def configured(self) -> bool:

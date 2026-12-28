@@ -31,6 +31,9 @@
       <a href="{{ href }}" class="{{ 'on' if page == key }}"><svg viewBox="0 0 24 24">{{ icons[key]|safe }}</svg><span>{{ label }}{% if key == "episodes" %}{% set n = new_episode_count(request) %}{% if n %} <span class="count">({{ "%02d"|format(n) }})</span>{% endif %}{% endif %}</span></a>
     {% endfor %}
   </nav>
+  {% set tn = tracker_news() %}{% if tn.new or tn.gone %}
+  <a class="tracker-news" href="/settings#trackers">{% if tn.new %}Új tracker a Prowlarrban: {{ tn.new|map(attribute="name")|join(", ") }}{% else %}Egy figyelt tracker eltűnt a Prowlarrból{% endif %} · beállítás →</a>
+  {% endif %}
   <div class="side-foot">
     <button class="ghost sm" hx-post="/refresh" hx-target="#poll-msg">Trackerek frissítése</button>
     <div id="poll-msg">min. {{ min_res }}p · {{ lang_label|lower }}</div>

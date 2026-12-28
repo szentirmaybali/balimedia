@@ -62,3 +62,46 @@ def test_fill_stops_on_bad_key_and_hides_it():
     assert conn.execute("SELECT COUNT(*) FROM titles WHERE overview_tr_lang IS NULL").fetchone()[0] == 2
     ok, msg = t.check()
     assert not ok and msg == "hibás kulcs" and "secretkey" not in msg
+
+
+def test_series_run_label_from_tmdb_then_sonarr():
+    from app.db import series_run, hu_date
+    assert hu_date("2027-01-12") == "2027. jan. 12." and hu_date(None) == ""
+    cancelled = series_run({"tv_status": "Canceled", "tv_last": "2015-07-24"}, {"status": "ended"})
+    assert cancelled == {"cls": "cancel", "label": "Elkaszálták", "source": "TMDB", "detail": "2015 óta nincs folytatás"}
+    on = series_run({"tv_status": "Returning Series", "tv_next": "2027-01-12"}, {})
+    assert (on["label"], on["detail"]) == ("Folytatódik", "következő rész: 2027. jan. 12.")
+    assert series_run({"tv_status": "Returning Series"}, {})["detail"] == "új rész még nincs bejelentve"
+    # no TMDB answer yet: Sonarr's status (it cannot tell cancelled from finished)
+    ended = series_run({}, {"status": "ended", "lastAired": "2019-05-19T00:00:00Z"})
+    assert (ended["label"], ended["detail"], ended["source"]) == ("Befejeződött", "2019", "Sonarr")
+    assert series_run({}, {"status": "upcoming"})["label"] == "Készül"
+    assert series_run({}, {}) is None
+
+
+def test_fill_status_asks_due_series_and_stops_on_failure():
+    import json
+    import threading
+    import httpx
+    from app import db
+    from app.tmdb import Tmdb, fill_status
+    conn = db.connect(":memory:")
+    for tvdb, tmdb_id in ((1, 60864), (2, 1399), (3, None)):
+        db.upsert_title(conn, "series", {"tvdbId": tvdb, "title": f"S{tvdb}", "tmdbId": tmdb_id}, in_library=False)
+    answers = {"/3/tv/60864": {"status": "Canceled", "last_air_date": "2015-07-24", "next_episode_to_air": None},
+               "/3/tv/1399": {"status": "Returning Series", "next_episode_to_air": {"air_date": "2027-01-12"}}}
+    asked = []
+
+    def answer(req):
+        asked.append(req.url.path)
+        return httpx.Response(200, json=answers[req.url.path]) if req.url.path in answers else httpx.Response(500)
+
+    client = Tmdb("k", transport=httpx.MockTransport(answer))
+    assert fill_status(conn, threading.Lock(), client, now=1000.0) == 2  # S3 has no tmdbId: nothing to ask
+    rows = {r[0]: r[1:] for r in conn.execute("SELECT title, tv_status, tv_next, tv_last FROM titles")}
+    assert rows["S1"] == ("Canceled", None, "2015-07-24") and rows["S2"] == ("Returning Series", "2027-01-12", None)
+    assert fill_status(conn, threading.Lock(), client, now=1000.0 + 6 * 86400) == 0  # nothing due within a week
+    assert fill_status(conn, threading.Lock(), client, now=1000.0 + 8 * 86400) == 1  # running one again; cancelled: monthly
+    answers.clear()
+    assert fill_status(conn, threading.Lock(), client, now=1000.0 + 40 * 86400) == 0  # TMDB failing: stop, retry later
+    assert json.loads(conn.execute("SELECT lookup_json FROM titles WHERE title='S1'").fetchone()[0])["tmdbId"] == 60864

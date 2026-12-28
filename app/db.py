@@ -71,7 +71,10 @@ DERIVED = {
 TITLE_COLS = {"arr_id": "INTEGER", "file_res": "INTEGER",
               "missing": "TEXT NOT NULL DEFAULT '[]'", "queued": "TEXT NOT NULL DEFAULT '[]'",
               # overview translated by TMDB ('' = it has none) and its language (NULL = not asked yet)
-              "overview_tr": "TEXT", "overview_tr_lang": "TEXT"}
+              "overview_tr": "TEXT", "overview_tr_lang": "TEXT",
+              # series only, from TMDB: its status ("Returning Series", "Ended", "Canceled", ...), next episode date,
+              # last air date, and when it was asked (unix time; NULL = never)
+              "tv_status": "TEXT", "tv_next": "TEXT", "tv_last": "TEXT", "tv_checked": "REAL"}
 
 
 def _migrate(conn) -> None:
@@ -265,7 +268,51 @@ def _enrich(t: dict) -> dict:
     t["queued"] = json.loads(t.get("queued") or "[]")
     t["trackers"] = sorted(filter(None, (t.pop("indexers", None) or "").split(",")), key=str.lower)
     t["new_eps"] = new_episodes(t["missing"], (t.pop("ep_codes", None) or "").split(","))
+    t["run"] = series_run(t, item) if t.get("kind") == "series" else None
+    t["name"] = display_name(t.get("title") or "", t.get("year"))
     return t
+
+
+def display_name(title: str, year) -> str:
+    """The title without a trailing "(2015)" that only repeats the year shown next to it: Sonarr adds the year
+    to tell same-named series apart ("The Messengers (2015)")."""
+    return title[:-len(f" ({year})")] if year and title.endswith(f" ({year})") else title
+
+
+MONTHS = ("jan.", "febr.", "márc.", "ápr.", "máj.", "jún.", "júl.", "aug.", "szept.", "okt.", "nov.", "dec.")
+
+
+def hu_date(iso: str | None) -> str:
+    """'2027-01-12…' -> '2027. jan. 12.'"""
+    if not iso or len(iso) < 10:
+        return ""
+    y, m, d = iso[:4], int(iso[5:7]), int(iso[8:10])
+    return f"{y}. {MONTHS[m - 1]} {d}."
+
+
+def series_run(t: dict, item: dict) -> dict | None:
+    """Is the series going on? {"cls", "label", "detail", "source"} for the detail page and the card.
+    TMDB's status when we have it (it tells a cancelled series from a finished one), else Sonarr's."""
+    status, nxt, last = t.get("tv_status"), t.get("tv_next"), t.get("tv_last")
+    source = "TMDB"
+    if not status:
+        status = {"continuing": "Returning Series", "ended": "Ended", "upcoming": "Planned"}.get(item.get("status") or "")
+        nxt, last, source = item.get("nextAiring"), item.get("lastAired") or item.get("previousAiring"), "Sonarr"
+    if not status:
+        return None
+    year = (last or "")[:4]
+    if status == "Returning Series":
+        return {"cls": "on", "label": "Folytatódik", "source": source,
+                "detail": f"következő rész: {hu_date(nxt)}" if nxt else "új rész még nincs bejelentve"}
+    if status == "Ended":
+        return {"cls": "end", "label": "Befejeződött", "source": source, "detail": year}
+    if status == "Canceled":
+        return {"cls": "cancel", "label": "Elkaszálták", "source": source,
+                "detail": f"{year} óta nincs folytatás" if year else ""}
+    if status in ("In Production", "Planned", "Pilot"):
+        return {"cls": "soon", "label": "Készül", "source": source,
+                "detail": f"első rész: {hu_date(nxt)}" if nxt else ""}
+    return None
 
 
 def new_episodes(missing: list[str], codes) -> list[str]:

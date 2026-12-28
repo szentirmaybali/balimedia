@@ -165,3 +165,74 @@ def test_poller_fills_nfos_newest_first_and_stops_on_failure(monkeypatch, tmp_pa
         rows = dict(main.conn.execute("SELECT guid, resolution FROM releases WHERE nfo IS NOT NULL").fetchall())
         assert rows == {"new": 1080}  # the NFO's picture size replaced the name's UHD
         assert db.nfo_resolutions(main.conn, ["new", "old", None]) == {"new": 1080}
+
+
+NFO_TEXT = "Video\nWidth....: 1 920 pixels\nHeight...: 1 080 pixels\nFormat...: AVC\n"
+
+
+def test_release_id_and_post_addresses():
+    assert nfo.release_id("https://tracker.example/details.php?id=12") == "12"
+    assert nfo.release_id("https://tracker.example/item/466059") == "466059"  # number in the path
+    assert nfo.release_id("https://tracker.example/details.php?id=x") == "" and nfo.release_id(None) == ""
+    tpl = "POST https://tracker.example/details/viewnfo id={id}"
+    filled = page_of("https://tracker.example/item/7", tpl)
+    assert nfo.split(filled) == ("POST", "https://tracker.example/details/viewnfo", {"id": "7"})
+    assert nfo.split("https://tracker.example/nfo?id=7") == ("GET", "https://tracker.example/nfo?id=7", {})
+    answer = httpx.Response(200, json={"success": True, "text": "<span>Video</span><br>Width: 1 920 &amp; more"})
+    assert nfo.text_of(answer) == "Video\nWidth: 1 920 & more"
+
+
+def test_candidates_from_links_scripts_and_posts():
+    url = "https://tracker.example/details.php?id=55"
+    page = ("<a href=viewnfo.php?id=55>NFO</a> <a href='https://other.example/nfo?id=55'>x</a>"
+            "<script>$.post('/details/viewnfo', {id: item_id})</script>")
+    script = "function getNfo(id){ $.get('ajax.php?action=nfo&id=' + id) }"
+    assert nfo.candidates(page, url, "55", [script]) == [
+        "https://tracker.example/viewnfo.php?id={id}",            # link (unquoted), other hosts left out
+        "POST https://tracker.example/details/viewnfo id={id}",   # $.post in the page
+        "https://tracker.example/ajax.php?action=nfo&id={id}",    # 'x?action=nfo&id=' + id in a script
+        "https://tracker.example/details.php?id={id}",            # the release page itself, last
+    ]
+
+
+def test_discover_finds_the_post_address_and_keeps_the_session_home(monkeypatch):
+    monkeypatch.setattr(nfo, "cookies", lambda indexer: {"session": "s3cret"})
+    sent = []
+
+    def answer(req: httpx.Request) -> httpx.Response:
+        sent.append((req.method, req.url.host, req.url.path, req.headers.get("cookie")))
+        if req.url.path == "/item/77":
+            return httpx.Response(200, text='<div id="nfoContent"></div><script src="https://static.tracker.example/t.js"></script>')
+        if req.url.path == "/t.js":
+            return httpx.Response(200, text="$.post('/details/viewnfo', {id: item_id, view: type})")
+        if req.url.path == "/details/viewnfo" and req.method == "POST" and req.content == b"id=77":
+            return httpx.Response(200, json={"success": True, "text": NFO_TEXT})
+        return httpx.Response(404)
+
+    found = nfo.discover("https://tracker.example/item/77", "TrackerA", transport=httpx.MockTransport(answer))
+    assert found == "POST https://tracker.example/details/viewnfo id={id}"
+    assert [s for s in sent if s[1] != "tracker.example" and s[3]] == []  # no session cookie to the script host
+    assert nfo.discover("https://tracker.example/details.php?id=x", "TrackerA") is None  # no release number
+
+
+def test_watched_trackers_get_their_nfo_address(monkeypatch, tmp_path):
+    from app import config
+    for var in config.ENV.values():
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "t.db"))
+    import importlib
+    import app.main as main
+    main = importlib.reload(main)
+    with main.lock:
+        config.save(main.conn, {"prowlarr_key": "a", "radarr_key": "b", "sonarr_key": "c", "indexer_ids": [1, 2, 3],
+                                "radarr_profile": 7, "radarr_root": "/m", "sonarr_profile": 7, "sonarr_root": "/t",
+                                "nfo_urls": {"trackera": "https://a.example/nfo?id={id}"}})
+    main.reconfigure()
+    monkeypatch.setattr(main.Prowlarr, "indexers", lambda self: [{"id": 1, "name": "TrackerA"}, {"id": 2, "name": "TrackerB"},
+                                                                 {"id": 3, "name": "TrackerC"}, {"id": 4, "name": "Unwatched"}])
+    asked = []
+    monkeypatch.setattr(main, "find_nfo_address", lambda iid, name: asked.append(name) or
+                        ("https://b.example/nfo?id={id}" if name == "TrackerB" else None))
+    assert main.auto_nfo_addresses() == 1 and asked == ["TrackerB", "TrackerC"]  # A has one, 4 is not watched
+    assert main.cfg.nfo_urls == {"trackera": "https://a.example/nfo?id={id}", "trackerb": "https://b.example/nfo?id={id}"}
+    assert main.auto_nfo_addresses() == 0 and asked == ["TrackerB", "TrackerC"]  # C not found: tried again tomorrow

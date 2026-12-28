@@ -14,7 +14,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import auth, config, db, detect, grab, ingest, langs, library, nfo, seasons, tmdb
+from . import auth, config, db, detect, grab, ingest, jellyfin, langs, library, nfo, seasons, tmdb, trackers
 from . import arr
 from .arr import MOVIE, SERIES, Library, Prowlarr
 
@@ -26,14 +26,18 @@ conn = db.connect(config.db_path())
 lock = threading.Lock()  # one sqlite connection shared by poller and web
 templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
 templates.env.filters["short"] = lambda name: cfg.short(name)  # tracker chip on the cards
+templates.env.filters["noyear"] = db.display_name  # "The Messengers (2015)" next to its year -> "The Messengers"
 STATIC = Path(__file__).parent / "static"
 templates.env.globals["css_v"] = int((STATIC / "app.css").stat().st_mtime)  # cache-bust
 libs: dict[str, Library] = {}
 
 
+_play_links: dict[int, tuple[float, str]] = {}  # title id -> (when, Jellyfin link or ''), kept for 10 minutes
+
+
 def reconfigure() -> None:
     """(Re)build everything that depends on the settings; called at start and after every save."""
-    global cfg, prowlarr, session_secret, tmdb_client
+    global cfg, prowlarr, session_secret, tmdb_client, jellyfin_client
     with lock:
         cfg = config.load(conn)
         secret = config.get_raw(conn, "session_secret")
@@ -50,7 +54,9 @@ def reconfigure() -> None:
     libs[MOVIE] = Library(MOVIE, cfg.radarr_url, cfg.radarr_key)
     libs[SERIES] = Library(SERIES, cfg.sonarr_url, cfg.sonarr_key)
     tmdb_client = tmdb.Tmdb(cfg.tmdb_key) if cfg.tmdb_key else None
-    templates.env.globals.update(min_res=cfg.min_resolution, lang=cfg.language, lang_label=langs.label(cfg.language))
+    jellyfin_client = jellyfin.Jellyfin(cfg.jellyfin_url, cfg.jellyfin_key) if cfg.jellyfin_url and cfg.jellyfin_key else None
+    _play_links.clear()
+    templates.env.globals.update(jellyfin_on=bool(jellyfin_client), min_res=cfg.min_resolution, lang=cfg.language, lang_label=langs.label(cfg.language))
 
 
 reconfigure()
@@ -73,12 +79,55 @@ PAGES = {
 _collection: list[dict] = []  # "Saját média", refreshed after every poll
 
 
+_tracker_news: dict = {"new": [], "gone": []}  # Prowlarr trackers not seen on the settings page yet / watched but gone
+templates.env.globals["tracker_news"] = lambda: _tracker_news
+
+
+def sync_trackers(indexers: list[dict] | None = None, seen: bool = False) -> None:
+    """Compare Prowlarr's trackers with the ones already seen: new ones get the banner, a rename carries the
+    tracker's label and NFO address over to the new name. seen=True: the user just saved the tracker list."""
+    global _tracker_news
+    if not cfg.configured:
+        return
+    if indexers is None:
+        try:
+            indexers = prowlarr.indexers()
+        except Exception as e:
+            log.warning("tracker list from Prowlarr failed: %s", e)
+            return
+    with lock:
+        known = config.get_raw(conn, "known_indexers")
+        if known is None:  # first run with this check: what the user already set up counts as seen
+            known = trackers.first_known(indexers, cfg.indexer_ids, cfg.tracker_short | cfg.nfo_urls)
+        found = trackers.changes(known, indexers, cfg.indexer_ids)
+        short, urls = dict(cfg.tracker_short), dict(cfg.nfo_urls)
+        for iid, old, new in found["renamed"]:
+            short, urls = trackers.rename_keys(short, old, new), trackers.rename_keys(urls, old, new)
+            known[iid] = new
+            log.info("tracker renamed in Prowlarr: %s -> %s (label and NFO address kept)", old, new)
+        if found["renamed"]:
+            config.save(conn, {"tracker_short": short, "nfo_urls": urls})
+        if seen:
+            known = {str(i["id"]): i["name"] for i in indexers}
+            found["new"] = []
+        config.set_raw(conn, "known_indexers", known)
+    if found["renamed"]:
+        reconfigure()
+    _tracker_news = {"new": found["new"], "gone": found["gone"]}
+
+
 def poll_once() -> dict:
     if not cfg.configured:
         return {"new": 0, "matched": 0}
+    sync_trackers()
+    gone = set(_tracker_news["gone"])
     with lock:
-        stats = ingest.run(conn, prowlarr, libs, cfg.indexer_ids, cfg.categories, cfg.language)
+        known = config.get_raw(conn, "known_indexers") or {}
+        ids = [i for i in cfg.indexer_ids if known.get(str(i), f"#{i}") not in gone]  # a deleted tracker is skipped
+        stats = ingest.run(conn, prowlarr, libs, ids, cfg.categories, cfg.language)
     translate()
+    if tmdb_client:
+        tmdb.fill_status(conn, lock, tmdb_client)
     refresh_collection()
     return stats
 
@@ -154,10 +203,57 @@ def fill_nfos() -> int:
     return done
 
 
+NFO_FIND_RETRY_S = 86400  # a tracker whose NFO address was not found is tried again a day later
+
+
+def find_nfo_address(indexer_id: int, name: str) -> str | None:
+    """The tracker's NFO address, found from one of its release pages (the newest stored, else Prowlarr's newest)."""
+    with lock:
+        row = conn.execute("SELECT info_url FROM releases WHERE lower(indexer) = ? AND info_url IS NOT NULL "
+                           "ORDER BY published DESC LIMIT 1", (name.lower(),)).fetchone()
+    info_url = row[0] if row else next((r.get("infoUrl") for r in prowlarr.latest(indexer_id, arr.DEFAULT_CATS[MOVIE])
+                                        if nfo.release_id(r.get("infoUrl"))), None)
+    return nfo.discover(info_url, name)
+
+
+def auto_nfo_addresses() -> int:
+    """Fill in the NFO address of every watched tracker that has none: the user never has to work it out."""
+    if not cfg.configured:
+        return 0
+    try:
+        names = {i["id"]: i["name"] for i in prowlarr.indexers() if i["id"] in cfg.indexer_ids}
+    except Exception as e:
+        log.warning("tracker list from Prowlarr failed: %s", e)
+        return 0
+    with lock:
+        tried = config.get_raw(conn, "nfo_discovery") or {}
+    found = 0
+    for iid, name in names.items():
+        key = name.lower()
+        if key in cfg.nfo_urls or time.time() - tried.get(key, 0) < NFO_FIND_RETRY_S:
+            continue
+        tried[key] = time.time()
+        try:
+            template = find_nfo_address(iid, name)
+        except Exception as e:
+            log.warning("NFO address search for %s failed: %s", name, e)
+            template = None
+        with lock:
+            if template:
+                config.save(conn, {"nfo_urls": dict(cfg.nfo_urls) | {key: template}})
+            config.set_raw(conn, "nfo_discovery", tried)
+        if template:
+            found += 1
+            reconfigure()
+        log.info("NFO address of %s: %s", name, "found" if template else "not found, retried tomorrow")
+    return found
+
+
 def poller() -> None:
     while not stop.is_set():
         try:
             poll_once()
+            auto_nfo_addresses()
             fill_nfos()
         except Exception:
             log.exception("poll crashed")
@@ -272,6 +368,8 @@ def _options(v: dict) -> dict:
         "radarr_roots": lambda: Library(MOVIE, v["radarr_url"], v["radarr_key"], timeout=6).root_folders(),
         "sonarr_profiles": lambda: Library(SERIES, v["sonarr_url"], v["sonarr_key"], timeout=6).profiles(),
         "sonarr_roots": lambda: Library(SERIES, v["sonarr_url"], v["sonarr_key"], timeout=6).root_folders(),
+        "radarr_indexers": lambda: Library(MOVIE, v["radarr_url"], v["radarr_key"], timeout=6).get("/api/v3/indexer"),
+        "sonarr_indexers": lambda: Library(SERIES, v["sonarr_url"], v["sonarr_key"], timeout=6).get("/api/v3/indexer"),
     }
     for name, fn in tries.items():
         try:
@@ -286,10 +384,19 @@ def settings_page(request: Request, draft: dict | None = None, message: str = ""
     values = config.as_dict(cfg) | (draft or {})
     status = {a: detect.check(a, values[f"{a}_url"], values[f"{a}_key"]) for a in APPS}
     status["tmdb"] = tmdb.Tmdb(cfg.tmdb_key, timeout=6).check() if cfg.tmdb_key else (False, "nincs kulcs")
+    status["jellyfin"] = (jellyfin.Jellyfin(values["jellyfin_url"], cfg.jellyfin_key, timeout=6).check()
+                          if values.get("jellyfin_url") and cfg.jellyfin_key else (False, "nincs kulcs"))
+    opts = _options(values)
+    if opts.get("indexers") is not None:
+        if not draft:
+            sync_trackers(opts["indexers"])
+        new_ids = {i["id"] for i in _tracker_news["new"]}
+        opts["indexers"].sort(key=lambda i: (i["id"] not in new_ids, i["name"].lower()))  # new trackers first
     return templates.TemplateResponse(request, "settings.html", {
-        "page": "settings", "s": values, "saved_keys": {a: bool(getattr(cfg, f"{a}_key")) for a in (*APPS, "tmdb")},
+        "new_ids": {i["id"] for i in _tracker_news["new"]}, "gone": _tracker_news["gone"], "in_arr": trackers.in_arr,
+        "page": "settings", "s": values, "saved_keys": {a: bool(getattr(cfg, f"{a}_key")) for a in (*APPS, "tmdb", "jellyfin")},
         "draft_keys": {a: (draft or {}).get(f"{a}_key", "") for a in APPS}, "status": status,
-        "opts": _options(values), "category_options": config.category_options, "default_cats": arr.DEFAULT_CATS, "langs": langs.LANGS, "monitor": MONITOR, "configured": cfg.configured,
+        "opts": opts, "category_options": config.category_options, "default_cats": arr.DEFAULT_CATS, "langs": langs.LANGS, "monitor": MONITOR, "configured": cfg.configured,
         "message": message, "error": error, "short": cfg.short, "username": _account()[0] or ""})
 
 
@@ -309,6 +416,10 @@ async def settings_save(request: Request):
             values[f"{a}_key"] = key
     if str(form.get("tmdb_key", "")).strip():
         values["tmdb_key"] = str(form["tmdb_key"]).strip()
+    if str(form.get("jellyfin_key", "")).strip():
+        values["jellyfin_key"] = str(form["jellyfin_key"]).strip()
+    if "jellyfin_url" in form:
+        values["jellyfin_url"] = str(form["jellyfin_url"]).strip().rstrip("/")
     if "indexers_shown" in form:
         values["indexer_ids"] = [int(v) for v in form.getlist("indexer") if str(v).isdigit()]
         values["tracker_short"] = {k[6:]: str(v).strip()[:8] for k, v in form.items()
@@ -345,10 +456,65 @@ async def settings_save(request: Request):
             conn.commit()
     if (cfg.language, cfg.tmdb_key) != (old_lang, old_tmdb):
         threading.Thread(target=translate, daemon=True).start()
+    if "indexers_shown" in form:
+        sync_trackers(seen=True)  # every tracker on the page has now been seen
     log.info("settings saved (%s)", ", ".join(sorted(k for k in values if k not in config.SECRETS)))
     if cfg.configured and not was_ready:
         wake.set()  # first complete setup: fetch the trackers now
     return go(request, "/settings?saved=1")
+
+
+@app.post("/settings/nfo-find", response_class=HTMLResponse)
+def settings_nfo_find(indexer: int = Form(...)):
+    """Keresés: find the tracker's NFO address now and put it in the field (still to be saved)."""
+    try:
+        name = next(i["name"] for i in prowlarr.indexers() if i["id"] == indexer)
+        template = find_nfo_address(indexer, name)
+    except Exception as e:
+        return f'<span class="err">A Prowlarr nem válaszolt: {html.escape(str(e))[:120]}</span>'
+    if not template:
+        return ('<span class="err">Nem találtam: a tracker kiadásoldalán nincs felismerhető NFO, vagy nincs a '
+                'Prowlarrban tárolt belépés hozzá. Kézzel is beírhatod.</span>')
+    field = html.escape("nfo_" + name.lower())
+    return (f'<span class="ok">Megtaláltam, a mentéssel rögzül.</span>'
+            f'<input type="hidden" class="found-nfo" data-field="{field}" value="{html.escape(template)}">'
+            f'<script>(function(s){{var f=document.querySelector(\'input[name="\'+s.dataset.field+\'"]\');'
+            f'if(f)f.value=s.value;}})(document.currentScript.previousElementSibling)</script>')
+
+
+@app.post("/settings/nfo-test", response_class=HTMLResponse)
+async def settings_nfo_test(request: Request):
+    """Próba: read the NFO of the tracker's newest release with the address typed in, before saving it.
+    The button sits in the settings form, so htmx sends every field: `field` names this row's NFO address."""
+    form = await request.form()
+    indexer = int(form.get("indexer", 0) or 0)
+    template = str(form.get(str(form.get("field", "")), "")).strip()
+    import anyio
+    return await anyio.to_thread.run_sync(nfo_test, indexer, template)
+
+
+def nfo_test(indexer: int, template: str) -> str:
+    if "{id}" not in template:
+        return '<span class="err">Az NFO-címben kell lennie {id} résznek.</span>'
+    try:
+        name = next(i["name"] for i in prowlarr.indexers() if i["id"] == indexer)
+        with lock:
+            row = conn.execute("SELECT info_url FROM releases WHERE lower(indexer) = ? AND info_url IS NOT NULL "
+                               "ORDER BY published DESC LIMIT 1", (name.lower(),)).fetchone()
+        info_url = row[0] if row else next((r.get("infoUrl") for r in prowlarr.latest(indexer, arr.DEFAULT_CATS[MOVIE])
+                                            if nfo.release_id(r.get("infoUrl"))), None)
+    except Exception as e:
+        return f'<span class="err">A Prowlarr nem válaszolt: {html.escape(str(e))[:120]}</span>'
+    if not nfo.page_of(info_url, template):
+        return '<span class="err">Nincs olyan friss kiadás, amelynek a tracker-oldalán szám szerepel.</span>'
+    text = nfo.fetch(info_url, name, template)
+    if text is None:
+        return ('<span class="err">Nem sikerült: nincs a Prowlarrban tárolt belépés ehhez a trackerhez, '
+                'vagy a tracker nem válaszolt.</span>')
+    if not text:
+        return '<span class="err">Az oldal betöltött, de NFO nincs rajta: ellenőrizd a címet.</span>'
+    found = " · ".join(t for _, _, t in nfo.labels(nfo.parse(text))[:3])
+    return f'<span class="ok">Működik: {html.escape(found or "NFO beolvasva, minőségi adat nélkül")}</span>'
 
 
 @app.post("/settings/detect", response_class=HTMLResponse)
@@ -504,6 +670,34 @@ def release_nfo(request: Request, guid: str, i: int = 0):
     info = nfo.parse(r["nfo"]) if r["nfo"] else {}
     r["labels"], r["rate"] = (nfo.labels(info) if info else []), nfo.video_rate(info)
     return templates.TemplateResponse(request, "nfo.html", {"r": r, "failed": r["nfo"] is None, "i": i, "fresh": True})
+
+
+@app.get("/titles/{title_id}/play", response_class=HTMLResponse)
+def play_link(request: Request, title_id: int):
+    """Lazy-loaded on the detail page of a title on disk: a button that opens it in Jellyfin, or nothing."""
+    if not jellyfin_client:
+        return ""
+    hit = _play_links.get(title_id)
+    if not hit or time.time() - hit[0] > 600:
+        with lock:
+            t = db.get_title(conn, title_id)
+        if t is None:
+            raise HTTPException(404)
+        item = json.loads(t["lookup_json"])
+        ids = {"imdb": t["imdb"], "tmdb": item.get("tmdbId"), "tvdb": item.get("tvdbId")}
+        try:
+            item_id = jellyfin_client.find(t["kind"], db.display_name(t["title"], t["year"]), ids)
+            link = jellyfin_client.web_link(item_id, jellyfin_client.server_id(),
+                                            browser_url(cfg.jellyfin_url, request.url.hostname)) if item_id else ""
+        except Exception as e:
+            log.warning("Jellyfin lookup failed for %s: %s", t["title"], e)
+            return ""  # not cached: tried again on the next page load
+        hit = _play_links[title_id] = (time.time(), link)
+    if not hit[1]:
+        return ""
+    return (f'<a class="btn play" href="{html.escape(hit[1])}" target="_blank" rel="noopener" title="Megnyitja a '
+            f'Jellyfinben, ott a lejátszás gombbal indul"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z" '
+            f'fill="currentColor"/></svg>Lejátszás a Jellyfinben</a>')
 
 
 @app.post("/titles/{title_id}/search", response_class=HTMLResponse)

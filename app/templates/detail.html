@@ -6,13 +6,15 @@
     {% if t.poster %}<img class="poster" src="{{ t.poster }}" alt="" onerror="this.remove()">{% endif %}
     <div>
       {% include "detail_actions.html" %}
-      <h1>{{ t.title }} {% if t.year %}<span>({{ t.year }})</span>{% endif %}</h1>
+      <h1>{{ t.name }} {% if t.year %}<span>({{ t.year }})</span>{% endif %}</h1>
       <div class="facts">
         <span>{{ "film" if t.kind == "movie" else "sorozat" }}</span>
         {% if t.runtime %}<span>{{ t.runtime }} perc</span>{% endif %}
         {% if t.seasons %}<span>{{ t.seasons }} évad</span>{% endif %}
         {% if t.rating %}<span>★ {{ t.rating }}</span>{% endif %}
       </div>
+      {% if t.run %}<div class="run-state {{ t.run.cls }}"><b>{{ t.run.label }}</b>{% if t.run.detail %} · {{ t.run.detail }}{% endif %}
+        <span class="src">a {{ t.run.source }} szerint</span></div>{% endif %}
       <div class="genres">{% for g in t.genres %}<span>{{ g }}</span>{% endfor %}</div>
     </div>
   </div>

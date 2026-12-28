@@ -1,7 +1,9 @@
-"""Translated overviews from TMDB (api.themoviedb.org/3). Radarr/Sonarr hand out English text only.
-TMDB answers an empty overview when the title has no translation in that language; we keep that as ''
-(= none, show the English one) so it is not asked again until the language changes."""
+"""TMDB (api.themoviedb.org/3): overviews in the chosen language (Radarr/Sonarr hand out English text only), and
+whether a series goes on (fill_status). TMDB answers an empty overview when the title has no translation in that
+language; we keep that as '' (= none, show the English one) so it is not asked again until the language changes."""
+import json
 import logging
+import time
 
 import httpx
 
@@ -43,6 +45,12 @@ class Tmdb:
             found = self._get(f"/find/{imdb}", external_source="imdb_id", language=language).get("tv_results")
         return (found[0].get("overview") or "") if found else ""
 
+    def series_status(self, tmdb_id: int) -> dict:
+        """{"status", "next", "last"} of a series: TMDB's status text, the next episode's and the last air date."""
+        d = self._get(f"/tv/{tmdb_id}")
+        return {"status": d.get("status") or "", "next": (d.get("next_episode_to_air") or {}).get("air_date"),
+                "last": d.get("last_air_date")}
+
     def check(self) -> tuple[bool, str]:
         try:
             self._get("/configuration")
@@ -71,4 +79,41 @@ def fill(conn, lock, client: Tmdb, language: str) -> int:
         done += 1
     if done:
         log.info("tmdb: %d overview(s) in '%s'", done, language)
+    return done
+
+
+STATUS_AGE = {"running": 7 * 86400, "closed": 30 * 86400}  # ask again: weekly while it runs, monthly once it ended
+STATUS_BATCH = 40  # per poll, so the first round over a big library is spread out
+
+
+def fill_status(conn, lock, client: Tmdb, now: float | None = None) -> int:
+    """Ask TMDB whether each series goes on (its tmdbId is in the Sonarr lookup object). Network calls run
+    outside the lock; stops at the first failure, the rest is tried on the next poll."""
+    now = time.time() if now is None else now
+    with lock:
+        rows = conn.execute("SELECT id, lookup_json, tv_status, tv_checked FROM titles WHERE kind = 'series' "
+                            "ORDER BY tv_checked IS NOT NULL, tv_checked").fetchall()
+    todo = []
+    for tid, lookup, status, checked in rows:
+        age = STATUS_AGE["closed" if status in ("Ended", "Canceled") else "running"]
+        tmdb_id = json.loads(lookup).get("tmdbId")
+        if tmdb_id and (checked is None or now - checked >= age):
+            todo.append((tid, tmdb_id))
+    done = 0
+    for tid, tmdb_id in todo[:STATUS_BATCH]:
+        try:
+            info = client.series_status(tmdb_id)
+        except httpx.HTTPError as e:
+            if isinstance(e, httpx.HTTPStatusError) and e.response.status_code == 404:
+                info = {"status": None, "next": None, "last": None}  # unknown to TMDB: Sonarr's shows, asked again in a week
+            else:
+                log.warning("tmdb status failed (%s): %s", tmdb_id, _why(e))
+                break
+        with lock:
+            conn.execute("UPDATE titles SET tv_status = ?, tv_next = ?, tv_last = ?, tv_checked = ? WHERE id = ?",
+                         (info["status"] or None, info["next"], info["last"], now, tid))
+            conn.commit()
+        done += 1
+    if done:
+        log.info("tmdb: %d series status(es)", done)
     return done

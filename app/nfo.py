@@ -15,7 +15,7 @@ import sqlite3
 import tempfile
 import threading
 import time
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, parse_qsl, urljoin, urlsplit
 
 import httpx
 
@@ -280,12 +280,23 @@ def cookies(indexer: str) -> dict:
     return found
 
 
+def release_id(info_url: str | None) -> str:
+    """The release's number on its tracker page: the `id=` of `details.php?id=123`, else the last number in the
+    path (`/item/123`). '' when there is none."""
+    parts = urlsplit(info_url or "")
+    tid = (parse_qs(parts.query).get("id") or [""])[0]
+    if tid.isdigit():
+        return tid
+    nums = re.findall(r"\d+", parts.path)
+    return nums[-1] if nums else ""
+
+
 def page_of(info_url: str | None, template: str | None) -> str | None:
-    """The NFO page of a release: the tracker's template (Beállítások) with the `id=` of its tracker page."""
+    """The NFO page of a release: the tracker's template (Beállítások) with the release's number for {id}."""
     if not info_url or not template or "{id}" not in template:
         return None
-    tid = (parse_qs(urlsplit(info_url).query).get("id") or [""])[0]
-    return template.replace("{id}", tid) if tid.isdigit() else None
+    tid = release_id(info_url)
+    return template.replace("{id}", tid) if tid else None
 
 
 def decode(r: httpx.Response) -> str:
@@ -308,30 +319,123 @@ def extract(body: str) -> str | None:
     return ""
 
 
+def split(filled: str) -> tuple[str, str, dict]:
+    """An NFO address -> (method, url, form). Most trackers show the NFO on a page (a plain URL); some load it with
+    a POST that answers JSON, written as "POST <url> <form fields>", e.g. "POST https://x/details/viewnfo id={id}"."""
+    if filled.startswith("POST "):
+        url, _, form = filled[5:].partition(" ")
+        return "POST", url, dict(parse_qsl(form.strip(), keep_blank_values=True))
+    return "GET", filled, {}
+
+
+def text_of(r: httpx.Response) -> str | None:
+    """The NFO text of a tracker answer: a page with a <pre>, or JSON with the text ('' = none, None = login page)."""
+    if "json" in r.headers.get("content-type", ""):
+        try:
+            data = r.json()
+        except ValueError:
+            return ""
+        raw = (data.get("text") or data.get("nfo") or "") if isinstance(data, dict) else ""
+        raw = re.sub(r"<br\s*/?>", "\n", str(raw))
+        return html.unescape(re.sub(r"<[^>]+>", "", raw)).strip()
+    return extract(decode(r))
+
+
+def _send(filled: str, jar: dict | None, transport=None) -> httpx.Response | None:
+    """One request to the tracker. `jar` (the tracker session) only goes with the caller's check that the address
+    is the tracker's own host; redirects are not followed, so the session never leaves that host."""
+    method, url, form = split(filled)
+    with _gate:
+        try:
+            with httpx.Client(timeout=20, transport=transport, cookies=jar or {},
+                              headers={"User-Agent": UA, "X-Requested-With": "XMLHttpRequest"}) as client:
+                return client.post(url, data=form) if method == "POST" else client.get(url)
+        except httpx.HTTPError as e:
+            log.warning("tracker request failed: %s", type(e).__name__)
+            return None
+
+
 def fetch(info_url: str | None, indexer: str, template: str | None, transport=None) -> str | None:
     """A release's NFO text from its tracker ('' = it has none), or None when it cannot be read now."""
-    url = page_of(info_url, template)
-    if not url:
+    filled = page_of(info_url, template)
+    if not filled:
         return None
     jar = cookies(indexer)
     if not jar:
         log.warning("no %s session in Prowlarr, NFO skipped", indexer)
         return None
-    with _gate:
-        try:
-            with httpx.Client(timeout=20, transport=transport, cookies=jar,
-                              headers={"User-Agent": UA, "X-Requested-With": "XMLHttpRequest"}) as client:
-                r = client.get(url)
-        except httpx.HTTPError as e:
-            log.warning("NFO fetch from %s failed: %s", indexer, type(e).__name__)
-            return None
+    r = _send(filled, jar, transport)
+    if r is None:
+        return None
     if r.status_code != 200:
         log.warning("NFO fetch from %s: HTTP %s", indexer, r.status_code)
         return None
-    text = extract(decode(r))
+    text = text_of(r)
     if text is None:
         log.warning("%s session expired, NFO skipped", indexer)
     return text
+
+
+def _host(url: str) -> str:
+    return urlsplit(url).netloc.lower()
+
+
+def _site(host: str) -> str:
+    return ".".join(host.split(":")[0].split(".")[-2:])
+
+
+HREF = re.compile(r"""(?:href|src)\s*=\s*["']?([^"'\s<>]+)|["']([^"'\s<>]*nfo[^"'\s<>]*)["']""", re.I)
+STUB = re.compile(r"""["']([^"'\s<>]*nfo[^"'\s<>]*[?&](?:amp;)?id=)["']""", re.I)  # 'ajax.php?action=nfo&id=' + id
+POST = re.compile(r"""\.post\(\s*["'`]([^"'`]*nfo[^"'`]*)["'`]\s*,\s*\{\s*(\w+)\s*:""", re.I)  # $.post('/x/viewnfo', {id: ...
+SCRIPT = re.compile(r"""<script[^>]+src\s*=\s*["']?([^"'\s>]+)""", re.I)
+
+
+def candidates(page: str, info_url: str, tid: str, scripts=()) -> list[str]:
+    """NFO address templates for the release `tid`, best first, all on the tracker's own host:
+    links that hold "nfo" and the id; script strings like 'x.php?action=nfo&id=' that the id is glued to (in the
+    page or its scripts); the release page itself last (some trackers show the NFO right on it)."""
+    host, idre = _host(info_url), rf"(?<!\d){tid}(?!\d)"
+    out = []
+    for m in HREF.finditer(page):
+        link = html.unescape(m.group(1) or m.group(2))
+        if "nfo" in link.lower() and re.search(idre, link):
+            out.append(re.sub(idre, "{id}", urljoin(info_url, link)))
+    for text in (page, *scripts):
+        out += [urljoin(info_url, html.unescape(m.group(1))) + "{id}" for m in STUB.finditer(text)]
+        out += [f"POST {urljoin(info_url, m.group(1))} {m.group(2)}={{id}}" for m in POST.finditer(text)]
+    out.append(re.sub(idre, "{id}", info_url))
+    return [u for u in dict.fromkeys(out) if _host(split(u)[1]) == host]
+
+
+def discover(info_url: str | None, indexer: str, transport=None) -> str | None:
+    """Find the tracker's NFO address from one of its release pages, with the session Prowlarr keeps: the first
+    candidate whose page holds an NFO with quality data. None when nothing works, there is no session, or the
+    release page carries no number."""
+    tid = release_id(info_url)
+    jar = cookies(indexer)
+    if not tid or not jar:
+        return None
+    r = _send(info_url, jar, transport)
+    if r is None or r.status_code != 200:
+        return None
+    page = decode(r)
+    site = _site(_host(info_url))
+    scripts = []
+    for src in dict.fromkeys(SCRIPT.findall(page)):
+        url = urljoin(info_url, html.unescape(src))
+        if _site(_host(url)) == site and len(scripts) < 10:  # the tracker's own scripts, fetched without the session
+            js = _send(url, None, transport)
+            scripts.append(js.text if js is not None and js.status_code == 200 else "")
+    for template in candidates(page, info_url, tid, scripts):
+        filled = template.replace("{id}", tid)
+        if filled == info_url:
+            text = extract(page)
+        else:
+            r = _send(filled, jar, transport)
+            text = text_of(r) if r is not None and r.status_code == 200 else ""
+        if text and labels(parse(text)):
+            return template
+    return None
 
 
 def resolution(info: dict) -> int:

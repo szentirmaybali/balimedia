@@ -31,24 +31,41 @@
   </section>
 
   <section>
-    <div class="eyebrow">2 · trackerek</div><h2>Mit figyeljen</h2>
+    <div class="eyebrow" id="trackers">2 · trackerek</div><h2>Mit figyeljen</h2>
+    {% for name in gone %}<div class="note warn">A figyelt <b>{{ name }}</b> tracker már nincs meg a Prowlarrban: a lekérés kihagyja,
+      a következő mentéskor lekerül a listáról.</div>{% endfor %}
     {% if opts.indexers is not none %}
       <input type="hidden" name="indexers_shown" value="1">
       <p class="hint">A Prowlarr indexerei. A kipipáltak friss filmjei és sorozatai jelennek meg; a rövid név a kártyák címkéje.
         A kategóriák szűkítik, honnan jönnek a friss kiadások (például csak a tracker magyar sorozat-kategóriái): a filmek és
         a sorozatok külön lekérést kapnak, mindkettő a legfrissebb kb. 15–25 kiadást adja.
-        Az NFO-cím nem kötelező: a tracker NFO-oldala, <code>{id}</code> a kiadás azonosítója a tracker-oldal címéből
-        (például <code>https://tracker.example/nfo.php?id={id}</code>). Kitöltve az adatlapon minőségi címkék jelennek meg;
-        ehhez a Prowlarr config mappája is kell.</p>
+        Az NFO-címet a balimedia magától megkeresi a tracker egy kiadásoldalán (a Prowlarr tárolt belépésével, ehhez a
+        Prowlarr config mappája kell), és kitölti: ebből jönnek az adatlap minőségi címkéi. Ha nem találja, kézzel is
+        megadhatod: a tracker NFO-oldala, <code>{id}</code> a kiadás száma a tracker-oldal címéből
+        (például <code>https://tracker.example/nfo.php?id={id}</code>).</p>
       <div class="rows">
-      {% for i in opts.indexers|sort(attribute="name") %}
-        <div class="row-line">
+      {% for i in opts.indexers %}
+        <div class="row-line{{ ' fresh' if i.id in new_ids }}">
           <label class="check"><input type="checkbox" name="indexer" value="{{ i.id }}" {{ "checked" if i.id in s.indexer_ids }}>
-            <span>{{ i.name }}</span></label>
+            <span>{{ i.name }}</span>{% if i.id in new_ids %}<span class="badge">új</span>{% endif %}</label>
           <span class="mono dim">{{ i.protocol }}{{ " · kikapcsolva a Prowlarrban" if not i.enable }}</span>
+          {% for app, label in (("radarr", "Radarr"), ("sonarr", "Sonarr")) %}{% set known = in_arr(i.name, opts[app ~ "_indexers"]) %}
+            {% if known is not none %}<span class="arr-known {{ 'ok' if known else 'bad' }}" title="{{ label ~ (' ismeri: a trackeres Kérés innen is működik' if known else ' nem ismeri: a Prowlarrban add hozzá az apphoz (Settings → Apps → Sync)') }}">{{ label }} {{ "✓" if known else "✗" }}</span>{% endif %}
+          {% endfor %}
           <label class="inline">címke<input name="short_{{ i.name|lower }}" value="{{ short(i.name) }}" maxlength="8"></label>
+          {% if i.id in new_ids %}<ol class="steps">
+            <li>Pipáld be a nevét, hogy figyelje.</li>
+            <li>Lent a <b>kategóriák</b> között válaszd ki, honnan jöjjenek a filmek és a sorozatok (például csak a magyar kategóriák).</li>
+            <li>Adj neki rövid címkét a kártyákhoz.</li>
+            <li>Az NFO-címet a balimedia magától megkeresi, amint figyeli; ha most kéred, nyomd meg a Keresés gombot.</li>
+            <li>Végül <b>Mentés</b>.</li></ol>{% endif %}
           <label class="inline nfo-url">NFO-cím<input name="nfo_{{ i.name|lower }}" value="{{ s.nfo_urls.get(i.name|lower, '') }}"
-                 placeholder="https://…?id={id}" inputmode="url"></label>
+                 placeholder="üresen hagyva a balimedia magától megkeresi" inputmode="url">
+            <button type="button" class="ghost sm" hx-post="/settings/nfo-find" hx-target="next .nfo-test"
+                    hx-vals='{{ {"indexer": i.id}|tojson }}' hx-disabled-elt="this">Keresés</button>
+            <button type="button" class="ghost sm" hx-post="/settings/nfo-test" hx-target="next .nfo-test"
+                    hx-vals='{{ {"indexer": i.id, "field": "nfo_" ~ i.name|lower}|tojson }}' hx-disabled-elt="this">Próba</button></label>
+          <span class="nfo-test"></span>
           {% set co = category_options(i) %}{% set mine = s.categories.get(i.id|string, {}) %}{% set nm = dict(co.movie + co.series) %}
           <details class="cats">
             <summary>kategóriák · film: {% for c in mine.movie or default_cats.movie %}{{ nm.get(c, c) }}{{ ", " if not loop.last }}{% endfor %} ·
@@ -125,6 +142,14 @@
     <p class="hint">Ezzel a leírások a fent választott nyelven jelennek meg, ahol a TMDB-n van fordítás; ahol nincs,
       marad az angol. Kulcsot a themoviedb.org → Settings → API oldalon kapsz (az „API Key” és az
       „API Read Access Token” is jó).</p>
+    <div class="three" style="margin-top:1.4rem">
+      <label>Jellyfin címe<input name="jellyfin_url" value="{{ s.jellyfin_url }}" inputmode="url"></label>
+      <label>Jellyfin API-kulcs<input type="password" name="jellyfin_key" autocomplete="off"
+             placeholder="{{ 'mentve · üresen hagyva marad' if saved_keys.jellyfin else 'nem kötelező' }}"></label>
+      {% set ok, msg = status.jellyfin %}<div class="conn-state {{ 'ok' if ok else 'bad' }}" style="align-self:end">{{ "● " ~ msg }}</div>
+    </div>
+    <p class="hint">Ezzel a lemezen lévő filmek és sorozatok adatlapján megjelenik a <b>Lejátszás a Jellyfinben</b> gomb:
+      új lapon megnyitja a címet a Jellyfinben. Kulcsot a Jellyfinben a Vezérlőpult → API-kulcsok oldalon hozhatsz létre.</p>
   </section>
 
   <div class="save-bar"><button type="submit">Mentés</button></div>
