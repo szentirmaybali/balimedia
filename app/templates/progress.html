@@ -1,0 +1,7 @@
+{% set d = downloads().get(t.ext_id) %}{% set problem = import_error(t.id) if d and d.done else "" %}
+<span class="progress{{ " bad" if problem or (d and d.stuck) }}"{% if not problem %} hx-get="/titles/{{ t.id }}/progress" hx-trigger="every 5s" hx-swap="outerHTML"{% endif %}>
+  {%- if problem %}<b>letöltve, de nincs a filmek között:</b> {{ problem }}
+    <button class="ghost sm" hx-post="/titles/{{ t.id }}/import" hx-target="closest .progress" hx-swap="outerHTML" hx-disabled-elt="this">Újra</button>
+  {%- elif d %}<b>{{ d.label }}</b>{% if d.detail %} · {{ d.detail }}{% endif %}{% if d.done %} · mappába rakás…{% endif %}<i style="width:{{ d.percent }}%"></i>
+  {%- else %}a letöltő most nem mutatja{% endif -%}
+</span>

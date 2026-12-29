@@ -1,0 +1,29 @@
+    {# a title's releases; in standalone mode it is loaded again with the search results #}
+    {% for name in failed_trackers or [] %}<div class="note warn">{{ name }} most nem válaszolt, az ottani kiadások hiányozhatnak.</div>{% endfor %}
+    {% if error %}<div class="note bad">{{ error }}</div>{% endif %}
+    {% if not releases %}{% if not standalone %}<div class="empty">a figyelt trackerek friss listájában nem szerepelt</div>
+    {% elif elsewhere %}<div class="empty">itt nincs: {{ tracker|lower }}, a többi trackeren {{ elsewhere }} kiadás van</div>
+    {% elif searched %}<div class="empty">{{ "nincs ilyen kiadás" if view is defined else "egyik figyelt trackeren sincs fent" }}</div>{% endif %}{% else %}
+    <table>
+      <thead><tr><th>Minőség</th><th>Nyelv</th>{% if t.kind == "series" %}<th>Rész</th>{% endif %}<th>Kiadás</th><th>Tracker</th><th>Méret</th>{% if standalone %}<th title="Ennyien osztják meg">Megosztó</th>{% endif %}<th>Felkerült</th><th></th></tr></thead>
+      <tbody>
+      {% for r in releases %}{% set i = (row_from or 0) + loop.index %}
+        <tr class="{{ 'low' if not r.fits }}">
+          <td data-label="Minőség" class="mono">{% include "res.html" %}</td>
+          <td data-label="Nyelv" class="mono">{{ r.langs.strip(",").replace(",", " ") or "—" }}</td>
+          {% if t.kind == "series" %}<td data-label="Rész" class="mono">{{ r.episodes|replace(",", " ") if r.episodes else "?" }}</td>{% endif %}
+          <td class="name">{% if r.info_url %}<a href="{{ r.info_url }}" target="_blank" rel="noopener">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}{% if r.pack %} <span class="chip">csomag</span>{% endif %}{% include "nfo.html" %}</td>
+          <td data-label="Tracker" class="mono">{{ r.indexer }}</td>
+          <td data-label="Méret" class="mono">{{ "%.1f GB"|format(r.size / 1e9) if r.size else "" }}</td>
+          {% if standalone %}<td data-label="Megosztó" class="mono">{{ r.peers if r.peers is not none else "?" }}</td>{% endif %}
+          <td data-label="Felkerült" class="mono">{{ (r.published or "")[:16]|replace("T", " ") }}</td>
+          <td class="act">{% if not can_download %}{% elif r.state == "get" %}<button class="ghost sm" hx-post="/titles/{{ t.id }}/grab" hx-vals='{"guid": {{ r.guid|tojson|forceescape }}{% if season is defined %}, "season": "{{ season }}"{% endif %}}'
+                hx-swap="outerHTML" hx-disabled-elt="this" title="{{ "Ebből a csomagból csak ezt az évadot tölti le" if season is defined and "," in r.episodes and "E" not in r.episodes else "Pontosan ezt a kiadást tölti le" }}">{{ "Jobb minőség" if t.kind == "movie" and t.file_res and r.resolution > t.file_res else "Letöltés" }}</button>
+              {% elif r.state == "queued" %}<span class="tag requested">letöltés alatt</span>
+              {% else %}<span class="tag have">megvan</span>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+    {% if searched %}<button class="ghost sm" style="margin-top:1rem" hx-get="{{ again or "/titles/" ~ t.id ~ "/releases?fresh=1" }}" hx-target="{{ again_target or "#releases" }}" hx-swap="innerHTML" hx-disabled-elt="this">Keresés újra</button>{% endif %}

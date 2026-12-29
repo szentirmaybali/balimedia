@@ -30,8 +30,16 @@ def test_settings_seed_from_env_then_db_wins(monkeypatch):
     assert not s.configured  # no Sonarr / Radarr key yet
 
 
+def test_an_old_env_on_a_new_install_is_standalone(monkeypatch):
+    for var in config.ENV.values():
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("RADARR_API_KEY", "r")
+    conn = db.connect(":memory:")
+    assert config.load(conn).standalone and config.load(conn).standalone
+
+
 def test_configured_and_short_labels():
-    s = config.Settings(prowlarr_key="a", radarr_key="b", sonarr_key="c", indexer_ids=(1,), radarr_profile=7,
+    s = config.Settings(mode="arr", prowlarr_key="a", radarr_key="b", sonarr_key="c", indexer_ids=(1,), radarr_profile=7,
                         radarr_root="/m", sonarr_profile=7, sonarr_root="/t", tracker_short={"trackerb": "NC"})
     assert s.configured
     assert (s.short("TrackerB"), s.short("TrackerA"), s.short("SomeTracker")) == ("NC", "tracke", "sometr")
@@ -63,6 +71,18 @@ def test_detect_url_and_key(tmp_path):
     (tmp_path / "radarr" / "config.xml").write_text("<Config><ApiKey>0123456789abcdef0123456789abcdef</ApiKey></Config>")
     assert detect.find_key("radarr", dirs=[str(tmp_path)]) == "0123456789abcdef0123456789abcdef"
     assert detect.find_key("sonarr", dirs=[str(tmp_path)]) is None
+
+
+def test_detect_url_behind_a_login():
+    def handler(req):
+        if req.url.host != "localhost":
+            raise httpx.ConnectError("refused")
+        if req.url.path == "/":
+            return httpx.Response(302, headers={"location": "/login?returnUrl=%2F"})
+        return httpx.Response(200, text="<title>Login - Prowlarr</title>" if req.url.path == "/login" else "")
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    assert detect.find_url("prowlarr", client) == "http://localhost:9696"
+    assert detect.find_url("radarr", client) is None
 
 
 @pytest.mark.parametrize("status,body,ok,text", [
@@ -170,6 +190,8 @@ def test_menu_counts_new_episodes(monkeypatch, tmp_path):
     from fastapi.testclient import TestClient
     c = TestClient(main.app, follow_redirects=False)
     c.post("/login", data={"username": "bali", "password": "jelszo-123", "password2": "jelszo-123"})
+    config.save(main.conn, {"mode": "arr"})
+    main.reconfigure()
     assert 'class="count"' not in c.get("/settings").text  # nothing new: no brackets
 
     with main.lock:

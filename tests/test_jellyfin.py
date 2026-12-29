@@ -13,7 +13,7 @@ def client(items_by_search, all_items, seen=None):
         if req.url.path == "/Items":
             return httpx.Response(200, json={"Items": items_by_search if "SearchTerm" in req.url.params else all_items})
         return httpx.Response(404)
-    return Jellyfin("http://jf:8096", "k", transport=httpx.MockTransport(answer))
+    return Jellyfin("http://host.docker.internal:8096", "k", transport=httpx.MockTransport(answer))
 
 
 def test_find_by_provider_id_never_by_name_alone():
@@ -44,6 +44,14 @@ def test_play_button_on_the_detail_page(monkeypatch, tmp_path):
     main.reconfigure()
     r = c.get(f"/titles/{tid}/play")
     assert r.status_code == 200 and r.text == ""  # no Jellyfin key: no button
-    monkeypatch.setattr(main, "jellyfin_client", client([{"Id": "it9", "ProviderIds": {"Imdb": "tt5"}}], []))
+    monkeypatch.setattr(main, "players", [client([{"Id": "it9", "ProviderIds": {"Imdb": "tt5"}}], [])])
     page = c.get(f"/titles/{tid}/play", headers={"host": "nas.local:8095"}).text
     assert 'href="http://nas.local:8096/web/#/details?id=it9&amp;serverId=srv1"' in page and 'target="_blank"' in page
+
+
+def test_refresh_starts_a_library_scan():
+    asked = []
+    j = Jellyfin("http://j", "k", httpx.MockTransport(
+        lambda req: asked.append((req.method, req.url.path)) or httpx.Response(204)))
+    j.refresh()
+    assert asked == [("POST", "/Library/Refresh")]

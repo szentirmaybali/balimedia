@@ -13,7 +13,7 @@ log = logging.getLogger("balimedia.tmdb")
 API = "https://api.themoviedb.org/3"
 
 
-def _why(e: httpx.HTTPError) -> str:
+def why(e: httpx.HTTPError) -> str:
     """Error text without the URL: with a v3 key the URL carries the key."""
     if isinstance(e, httpx.HTTPStatusError):
         return "hibás kulcs" if e.response.status_code == 401 else f"HTTP {e.response.status_code}"
@@ -28,7 +28,7 @@ class Tmdb:
                                  headers={"Authorization": f"Bearer {key}"} if bearer else {},
                                  params={} if bearer else {"api_key": key})
 
-    def _get(self, path: str, **params) -> dict:
+    def get(self, path: str, **params) -> dict:
         r = self.http.get(path, params=params)
         if r.status_code == 404 and path != "/configuration":
             return {}  # TMDB does not know this id: no overview, not an outage
@@ -39,24 +39,26 @@ class Tmdb:
         """Overview in `language`, '' when TMDB has none. Movies are keyed by tmdbId, series by tvdbId,
         then by IMDb id: TMDB lacks the TVDB link on some series."""
         if kind == MOVIE:
-            return self._get(f"/movie/{ext_id}", language=language).get("overview") or ""
-        found = self._get(f"/find/{ext_id}", external_source="tvdb_id", language=language).get("tv_results")
+            return self.get(f"/movie/{ext_id}", language=language).get("overview") or ""
+        if ext_id < 0:  # keyed by its TMDB id (shows.py)
+            return self.get(f"/tv/{-ext_id}", language=language).get("overview") or ""
+        found = self.get(f"/find/{ext_id}", external_source="tvdb_id", language=language).get("tv_results")
         if not found and imdb:
-            found = self._get(f"/find/{imdb}", external_source="imdb_id", language=language).get("tv_results")
+            found = self.get(f"/find/{imdb}", external_source="imdb_id", language=language).get("tv_results")
         return (found[0].get("overview") or "") if found else ""
 
     def series_status(self, tmdb_id: int) -> dict:
         """{"status", "next", "last"} of a series: TMDB's status text, the next episode's and the last air date."""
-        d = self._get(f"/tv/{tmdb_id}")
+        d = self.get(f"/tv/{tmdb_id}")
         return {"status": d.get("status") or "", "next": (d.get("next_episode_to_air") or {}).get("air_date"),
                 "last": d.get("last_air_date")}
 
     def check(self) -> tuple[bool, str]:
         try:
-            self._get("/configuration")
+            self.get("/configuration")
             return True, "elérhető"
         except httpx.HTTPError as e:
-            return False, _why(e)
+            return False, why(e)
 
 
 def fill(conn, lock, client: Tmdb, language: str) -> int:
@@ -70,7 +72,7 @@ def fill(conn, lock, client: Tmdb, language: str) -> int:
         try:
             text = client.overview(kind, ext_id, language, imdb)
         except httpx.HTTPError as e:
-            log.warning("tmdb overview failed (%s %s): %s", kind, ext_id, _why(e))
+            log.warning("tmdb overview failed (%s %s): %s", kind, ext_id, why(e))
             break
         with lock:
             conn.execute("UPDATE titles SET overview_tr = ?, overview_tr_lang = ? WHERE id = ?",
@@ -107,7 +109,7 @@ def fill_status(conn, lock, client: Tmdb, now: float | None = None) -> int:
             if isinstance(e, httpx.HTTPStatusError) and e.response.status_code == 404:
                 info = {"status": None, "next": None, "last": None}  # unknown to TMDB: Sonarr's shows, asked again in a week
             else:
-                log.warning("tmdb status failed (%s): %s", tmdb_id, _why(e))
+                log.warning("tmdb status failed (%s): %s", tmdb_id, why(e))
                 break
         with lock:
             conn.execute("UPDATE titles SET tv_status = ?, tv_next = ?, tv_last = ?, tv_checked = ? WHERE id = ?",

@@ -23,10 +23,3 @@ def changes(known: dict[str, str], indexers: list[dict], watched) -> dict:
 def rename_keys(d: dict, old: str, new: str) -> dict:
     """Per-tracker settings are keyed by the lowercase name: move them to the new name."""
     return {(new.lower() if k == old.lower() else k): v for k, v in d.items()}
-
-
-def in_arr(name: str, arr_indexers: list[dict] | None) -> bool | None:
-    """Does Radarr / Sonarr know the tracker (Prowlarr adds it as "<Name> (Prowlarr)")? None = could not ask."""
-    if arr_indexers is None:
-        return None
-    return any(i.get("name", "").lower().startswith(name.lower() + " (prowlarr)") for i in arr_indexers)

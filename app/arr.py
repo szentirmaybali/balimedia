@@ -7,6 +7,7 @@ import httpx
 MOVIE, SERIES = "movie", "series"
 CATEGORIES = (2000, 5000)  # Newznab: 2000 = movies, 5000 = TV
 DEFAULT_CATS = {MOVIE: [2000], SERIES: [5000]}  # when no tracker category is chosen on the settings page
+FULL = 15  # a tracker answers a search with 15-25 releases at most: this many may not be all
 
 
 class Arr:
@@ -44,6 +45,22 @@ class Prowlarr(Arr):
             categories=list(categories),
         )
 
+    def search_movie(self, query: str, indexer_id: int, chosen=()) -> list[dict]:
+        """One tracker's releases for a movie; `query` is a name or '{ImdbId:tt…}' (Prowlarr's own syntax)."""
+        return self._everywhere(MOVIE, "movie", query, indexer_id, chosen)
+
+    def search_tv(self, query: str, indexer_id: int, chosen=()) -> list[dict]:
+        """One tracker's releases of a series; `query` is "<name> S03" or '{ImdbId:tt…}' (a season next to the id is ignored)."""
+        return self._everywhere(SERIES, "tvsearch", query, indexer_id, chosen)
+
+    def _everywhere(self, kind: str, how: str, query: str, indexer_id: int, chosen) -> list[dict]:
+        """In every category of this kind: the `chosen` ones only narrow the feed. A full answer may have left out some of the
+        chosen ones, so these are then asked for apart."""
+        ask = lambda cats: self.get("/api/v1/search", timeout=45, query=query, type=how, indexerIds=indexer_id, categories=cats)
+        found = ask(DEFAULT_CATS[kind] + [c for c in chosen if c not in DEFAULT_CATS[kind]])
+        if len(found) >= FULL and chosen:
+            found = list({r["guid"]: r for r in ask(list(chosen)) + found}.values())
+        return found
 
     def search_series(self, query: str, indexer_ids) -> list[dict]:
         """TV releases the trackers return for a name. Capped (~40, newest first): one season at most."""

@@ -1,43 +1,89 @@
-# balimedia – a Prowlarr-trackereid friss kiadásai, egy kattintással a Radarrba / Sonarrba.
+# balimedia: a trackereid friss kiadásai, keresés, letöltés és mappába rakás egy helyen.
+# A beállítások a .env fájlban vannak (minta: .env.example), ezt a fájlt nem kell szerkesztened.
 # Indítás: docker compose up -d   ·   Frissítés: docker compose pull && docker compose up -d
-# Utána: http://<a-gép-címe>:8095 → fiók → Beállítások → Automatikus felismerés.
+#
+# Csak a balimedia indul el, hacsak a .env COMPOSE_PROFILES sora mást is kér (prowlarr, qbittorrent, jellyfin, plex).
+
+x-env: &env
+  PUID: ${PUID:-1000}
+  PGID: ${PGID:-1000}
+  TZ: ${TZ:-Europe/Budapest}
 
 services:
   balimedia:
-    image: ghcr.io/szentirmaybali/balimedia:latest
+    image: ${BALIMEDIA_IMAGE:-ghcr.io/szentirmaybali/balimedia:latest}
     container_name: balimedia
     restart: unless-stopped
+    user: ${BALIMEDIA_USER:-0:0}            # a telepito.sh a te felhasználódra állítja
     ports:
-      - 8095:8095            # foglalt a 8095? Csak a bal oldali számot írd át, pl. 8100:8095
+      - ${BALIMEDIA_PORT:-8095}:8095
     env_file:
       - path: .env
-        required: false      # a .env nem kötelező: minden beállítható a Beállítások oldalon
+        required: false
     environment:
-      DB_PATH: /data/balimedia.db
-      # Kezdő címek az első indításhoz (utána a Beállítások oldal dönt): a gépen futó appok szokásos portjai
-      PROWLARR_URL: http://host.docker.internal:9696
-      RADARR_URL: http://host.docker.internal:7878
-      SONARR_URL: http://host.docker.internal:8989
+      TZ: ${TZ:-Europe/Budapest}
+      DB_PATH: /config/balimedia.db
+      # Kezdő címek az első indításhoz, utána a Beállítások oldal dönt
+      PROWLARR_URL: ${PROWLARR_URL:-http://host.docker.internal:9696}
+      QBIT_URL: ${QBIT_URL:-http://host.docker.internal:${QBIT_PORT:-8080}}
     extra_hosts:
-      - host.docker.internal:host-gateway   # így éri el a gépen futó Prowlarrt / Radarrt / Sonarrt
+      - host.docker.internal:host-gateway   # így éri el az ezen a gépen futó többi appot
     volumes:
-      # Minden sorban a kettőspont előtti rész a szervered mappája, ezt átírhatod (pl. /srv/balimedia:/data).
-      # A kettőspont utáni rész a konténer belső útvonala: azt ne írd át.
-      - ./data:/data         # beállítások és adatok (API-kulcsokkal együtt: ne oszd meg)
-      # Nem kötelező, csak olvasható: a Prowlarr, a Radarr és a Sonarr konfigurációs mappája
-      # (amelyikben a config.xml van). Az útvonalat a .env-ben add meg (PROWLARR_CONFIG stb.).
-      # Ebből olvassa ki az API-kulcsokat, a Prowlarréból az NFO-címkékhez a tracker-belépést.
-      # Ha nincs megadva, egy üres mappa kerül a helyére: a kulcsokat kézzel írod be, NFO-címke nem lesz.
-      - ${PROWLARR_CONFIG:-./no-arr-config}:/arr-config/prowlarr:ro
-      - ${RADARR_CONFIG:-./no-arr-config}:/arr-config/radarr:ro
-      - ${SONARR_CONFIG:-./no-arr-config}:/arr-config/sonarr:ro
-    # Ha a Prowlarr / Radarr / Sonarr egy Docker-hálózatban fut, és nem ad ki portot a gépre,
-    # vedd ki a # jelet ennél a két sornál és a lenti networks: blokknál, és írd be a hálózat nevét
-    # (docker network ls). Ekkor a felismerés a konténernevükön is megtalálja őket (http://sonarr:8989).
-    # networks:
-    #   - arr
+      - ./data:/config                      # beállítások és adatok, kulcsokkal együtt: ne oszd meg
+      # A médialemez. A letöltőnek ugyanitt, /data néven kell látnia, különben nem tud mappába rakni.
+      - ${MEDIA_DIR:?a .env fájlban add meg a médialemez mappáját, pl. MEDIA_DIR=/mnt/media}:/data
+      # Csak olvasásra: innen jön a Prowlarr API-kulcsa és az NFO-címkékhez a tracker-belépés
+      - ${PROWLARR_CONFIG:-./config/prowlarr}:/arr-config/prowlarr:ro
 
-# networks:
-#   arr:
-#     external: true
-#     name: a-hálózat-neve
+  prowlarr:
+    profiles: [prowlarr]
+    image: lscr.io/linuxserver/prowlarr:latest
+    container_name: prowlarr
+    restart: unless-stopped
+    environment: *env
+    ports:
+      - 9696:9696
+    volumes:
+      - ${PROWLARR_CONFIG:-./config/prowlarr}:/config
+
+  qbittorrent:
+    profiles: [qbittorrent]
+    image: lscr.io/linuxserver/qbittorrent:latest
+    container_name: qbittorrent
+    restart: unless-stopped
+    environment:
+      <<: *env
+      WEBUI_PORT: ${QBIT_PORT:-8080}
+    ports:
+      - ${QBIT_PORT:-8080}:${QBIT_PORT:-8080}   # a két szám legyen egyforma, különben minden belépést elutasít
+      - 6881:6881
+      - 6881:6881/udp
+    volumes:
+      - ./config/qbittorrent:/config
+      - ${MEDIA_DIR}:/data
+
+  jellyfin:
+    profiles: [jellyfin]
+    image: lscr.io/linuxserver/jellyfin:latest
+    container_name: jellyfin
+    restart: unless-stopped
+    environment: *env
+    ports:
+      - 8096:8096
+    volumes:
+      - ./config/jellyfin:/config
+      - ${MEDIA_DIR}/media:/data/media
+
+  plex:
+    profiles: [plex]
+    image: lscr.io/linuxserver/plex:latest
+    container_name: plex
+    restart: unless-stopped
+    network_mode: host                      # a 32400-as porton
+    environment:
+      <<: *env
+      VERSION: docker
+      PLEX_CLAIM: ${PLEX_CLAIM:-}
+    volumes:
+      - ./config/plex:/config
+      - ${MEDIA_DIR}/media:/data/media

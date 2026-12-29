@@ -1,0 +1,22 @@
+{# the seasons of a series in standalone mode; each loads when it is opened #}
+<script>
+function epCount(el) {  // how many episodes are ticked for deletion in this season
+  const box = el.closest('.ep-box'), all = [...box.querySelectorAll('input[name=code]')], n = all.filter(c => c.checked).length;
+  const go = box.querySelector('.ep-del .danger');
+  go.disabled = !n; go.textContent = n ? `Tovább · ${n} rész` : 'Tovább';
+  box.querySelector('.all input').checked = n === all.length;
+}
+</script>
+{% if not seasons %}<div class="empty">a TMDB még nem ismer évadot</div>{% endif %}
+{% for s in seasons %}
+<details class="season"{{ " open" if s.n == first }}>
+  <summary><h3>{{ s.n ~ ". évad" if s.n else "Különkiadások" }}</h3>
+    <span class="season-meta">{{ s.count }} rész{% if s.date %} · {{ s.date[:4] }}{% endif %}{% if not s.aired %} · még nem indult el{% endif %}</span>
+    {% if s.have %}<span class="tag have">{{ "megvan" if s.have >= s.count else s.have ~ " / " ~ s.count ~ " megvan" }}</span>{% endif %}</summary>
+  <div id="season-{{ s.n }}" hx-get="/titles/{{ t.id }}/show/{{ s.n }}" hx-trigger="{{ "load" if s.n == first else "toggle once from:closest details" }}"><div class="empty">keresés a trackereken…</div></div>
+</details>
+{% endfor %}
+<details class="season">
+  <summary><h3>Évadjelölés nélkül</h3><span class="season-meta">régi teljes csomagok, amelyek nevében nincs évad</span></summary>
+  <div id="season-rest" hx-get="/titles/{{ t.id }}/show/rest" hx-trigger="toggle once from:closest details"><div class="empty">keresés a trackereken…</div></div>
+</details>

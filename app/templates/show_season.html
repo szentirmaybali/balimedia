@@ -1,0 +1,28 @@
+{# one season: its episodes, then its releases #}
+{% if message %}<div class="note ok">{{ message }}</div>{% endif %}
+{% if problem %}<div class="note bad">{{ problem }}</div>{% endif %}
+{% if view and view.eps %}
+{% set open = view.eps|selectattr("state", "in", ["get", "pack"])|list %}
+{% if can_download and open %}<div class="season-get"><button class="sm" hx-post="/titles/{{ t.id }}/show/{{ season }}" hx-target="{{ again_target }}" hx-swap="innerHTML" hx-disabled-elt="this"
+  title="{{ "Ha van teljes évadcsomag, azt; különben részenként" if not view.eps|selectattr("state", "in", ["have", "queued"])|list else "Külön részekből; ami úgy nincs fent, azt az évadcsomagból veszi ki" }}">
+  {%- if view.eps|selectattr("state", "in", ["have", "queued"])|list %}Hiányzók letöltése · {{ open|length }} rész{% else %}Évad letöltése{% if pack %} · {{ pack.resolution }}p · {{ "%.1f GB"|format(pack.size / 1e9) if pack.size }} · {{ pack.peers }} megosztó{% endif %}{% endif %}{{ " · " ~ tracker if tracker }}</button><span class="busy">küldés a letöltőnek…</span></div>{% endif %}
+{% set there = view.eps|selectattr("state", "in", ["have", "queued"])|list %}
+<div class="ep-box">
+{% if there %}<form class="ep-del" id="del-{{ season }}" hx-get="/titles/{{ t.id }}/delete" hx-target="body" hx-swap="beforeend">
+  <button type="button" class="ghost sm start" onclick="this.closest('.ep-box').classList.add('picking')">Részek törlése…</button>
+  <label class="all"><input type="checkbox" onchange="this.closest('.ep-box').querySelectorAll('input[name=code]').forEach(c => c.checked = this.checked); epCount(this)"> Egész évad</label>
+  <button type="submit" class="sm danger" disabled>Tovább</button>
+  <button type="button" class="ghost sm stop" onclick="const b = this.closest('.ep-box'); b.classList.remove('picking'); b.querySelectorAll('input').forEach(c => c.checked = false); epCount(this)">Mégse</button>
+</form>{% endif %}
+<ol class="ep-list">
+  {% for e in view.eps %}<li class="{{ e.state }}"><b>{{ "%02d"|format(e.n) }}</b>{% if e.state in ("have", "queued") %}<input type="checkbox" name="code" value="{{ e.code }}" form="del-{{ season }}" aria-label="{{ e.code }} törlésre" onchange="epCount(this)">{% endif %}<span class="ep-name">{{ e.name }}</span>
+    <span class="ep-date">{{ e.date|hu_date }}</span>
+    <span class="ep-state">{{ {"have": "megvan", "queued": "letöltőben", "get": "elérhető", "pack": "csak évadcsomagban", "other": "csak a szűrőkön kívül", "soon": "még nem ment le", "none": "nincs fent"}[e.state] }}{{ " · " ~ e.best ~ "p" if e.best }}{% if e.peers is not none %}<small title="Ennyien osztják meg">{{ e.peers }} megosztó</small>{% endif %}</span>
+    {% if can_download and e.state in ("get", "pack") %}<button class="ghost sm" hx-post="/titles/{{ t.id }}/show/{{ season }}" hx-vals='{"ep": {{ e.n }}}' hx-target="{{ again_target }}" hx-swap="innerHTML" hx-disabled-elt="this"
+      title="{{ "Az évadcsomagból csak ezt a részt tölti le" if e.state == "pack" else "A legjobb kiadást tölti le" }}">Letöltés</button>{% endif %}</li>
+  {% endfor %}
+</ol>
+</div>
+{% if view.unknown %}<div class="note warn">A TMDB nem ismeri ezeket a részeket, a tracker másképp számozhat: {{ view.unknown|join(", ") }}</div>{% endif %}
+{% endif %}
+{% include "releases.html" %}

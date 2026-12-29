@@ -138,7 +138,7 @@ def test_poller_fills_nfos_newest_first_and_stops_on_failure(monkeypatch, tmp_pa
     import app.main as main
     main = importlib.reload(main)
     monkeypatch.setattr(main, "cfg", config.Settings(
-        prowlarr_key="a", radarr_key="b", sonarr_key="c", indexer_ids=(1,), radarr_profile=7, radarr_root="/m",
+        mode="arr", prowlarr_key="a", radarr_key="b", sonarr_key="c", indexer_ids=(1,), radarr_profile=7, radarr_root="/m",
         sonarr_profile=7, sonarr_root="/t", nfo_urls={"trackera": "https://tracker.example/nfo?id={id}"}))
     monkeypatch.setattr(main, "NFO_PAUSE_S", 0)
     with main.lock:

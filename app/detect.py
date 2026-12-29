@@ -21,7 +21,8 @@ def find_url(app: str, client: httpx.Client | None = None) -> str | None:
         try:
             if client.get(f"{url}/ping").status_code != 200:
                 continue
-            if f"<title>{app}</title>" in client.get(f"{url}/").text.lower():
+            start = client.get(f"{url}/", follow_redirects=True).text.lower()  # to the login page, when it asks for one
+            if f"<title>{app}</title>" in start or f"<title>login - {app}</title>" in start:
                 return url
         except httpx.HTTPError:
             continue

@@ -1,0 +1,4 @@
+<form class="search" action="/search" method="get" role="search">
+  <input type="search" name="q" value="{{ q or '' }}" placeholder="Film vagy sorozat keresése…" aria-label="Film vagy sorozat keresése" maxlength="200" required{{ " autofocus" if page == "search" and not q }}>
+  <button type="submit">Keresés</button>
+</form>

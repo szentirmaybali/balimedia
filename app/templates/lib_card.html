@@ -1,0 +1,15 @@
+<a class="card lib{{ ' more' if more }}"{% if i.href %} href="{{ i.href }}"{% endif %} aria-label="{{ i.title }}">
+  {% if i.poster %}<img src="{{ i.poster }}" alt="" loading="lazy" onerror="this.remove()">{% endif %}
+  <span class="noposter">{{ i.title }}</span>
+  <span class="pill {{ i.kind }}">{{ "film" if i.kind == "movie" else "sorozat" }}</span>
+  <span class="status have" title="Megvan"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="#041018" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+  <div class="chips">
+    <div class="chips-left">
+      {% for tr in i.trackers %}<span class="chip trk">{{ tr|short }}</span>{% endfor %}
+      <span class="chip q{{ i.res }}">{{ i.res ~ "p" if i.res else "?" }}</span>
+    </div>
+    {% if i.kind == "series" %}<span class="chip">{{ i.eps_have }}{{ "/" ~ i.eps_total if i.eps_total }} rész</span>{% endif %}
+  </div>
+  <div class="over"><div class="yr">{{ i.year or "" }} · bekerült {{ (i.added or "")[:10] }}</div><h3>{{ i.title|noyear(i.year) }}</h3>
+    <p>{{ "adatlap →" if i.href else "a lejátszó nem ismerte fel, ott javítható" }}</p></div>
+</a>

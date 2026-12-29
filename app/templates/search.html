@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Keresés{% endblock %}
+{% block main %}
+  <div class="eyebrow">bármely film vagy sorozat</div><h1 class="page">Keresés</h1>
+  {% include "search_box.html" %}
+  <nav class="tabs search-kind" aria-label="Mit keressen">
+    {% for value, label in (("", "mind"), ("movie", "filmek"), ("series", "sorozatok")) %}<a href="/search?kind={{ value }}&q={{ q|urlencode }}" class="{{ "on" if only == value }}"
+       onclick="this.href='/search?kind={{ value }}&q='+encodeURIComponent(document.querySelector('.search input').value)">{{ label }}</a>{% endfor %}
+  </nav>
+  {% if error %}<div class="note bad">{{ error }}</div>
+  {% elif q and not movies and not series %}<div class="empty">nincs ilyen {{ {"": "film vagy sorozat", "movie": "film", "series": "sorozat"}[only] }} a TMDB-n{% if only %}, <a href="/search?kind=&q={{ q|urlencode }}">keresés mindenben</a>{% endif %}</div>{% endif %}
+  {% for kind, heading, found in (("movie", "Filmek", movies), ("series", "Sorozatok", series)) if found %}
+  <div class="row-head"><div><div class="eyebrow">{{ found|length }} találat</div><h2>{{ heading }}</h2></div></div>
+  <div class="grid">
+    {% for m in found %}
+    <a class="card" href="/{{ "movie" if kind == "movie" else "show" }}/{{ m.tmdb_id }}" aria-label="{{ m.title }}">
+      {% if m.poster %}<img src="{{ m.poster }}" alt="" loading="lazy" onerror="this.remove()">{% endif %}
+      <span class="noposter">{{ m.title }}</span>
+      {% if m.status == "have" %}<span class="pill {{ kind }}">megvan</span>{% elif m.status == "requested" %}<span class="pill {{ kind }}">letöltésre vár</span>{% elif m.status == "waiting" %}<span class="pill {{ kind }}">várólistán</span>{% endif %}
+      <div class="chips"><div class="chips-left"><span class="chip name">{{ m.title }}{% if m.original and m.original != m.title %}<small>{{ m.original }}</small>{% endif %}</span></div>{% if m.year %}<span class="chip">{{ m.year }}</span>{% endif %}</div>
+      <div class="over"><div class="yr">{{ m.year or "" }}</div><h3>{{ m.title }}</h3>
+        <p>{% if m.original and m.original != m.title %}{{ m.original }}. {% endif %}{{ m.overview or "" }}</p></div>
+    </a>
+    {% endfor %}
+  </div>
+  {% endfor %}
+{% endblock %}

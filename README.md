@@ -1,103 +1,190 @@
 # balimedia
 
-A Prowlarrban beállított trackereid **legfrissebb kiadásait** listázza, és egy kattintással felveszi őket a Radarrba vagy a Sonarrba. A Seerr ötletéből indul, de itt nem a TMDB-ből keresgélsz, hanem azt látod, ami épp most került fel a trackerekre.
+A trackereid **friss kiadásait** mutatja poszterekkel, és egy gombnyomásra letölti, a helyére teszi és megnyitja a lejátszódban. Radarr és Sonarr nem kell hozzá.
 
-- **Felfedezés, Filmek, Sorozatok:** a friss kiadások poszterekkel, címekhez csoportosítva, felbontás és nyelv szerint szűrve.
-- **Kérés:** a címet felveszi a Radarrba vagy a Sonarrba. Ha kiválasztasz egy trackert, a letöltés onnan indul.
-- **Letöltés:** az adatlapon pontosan azt a kiadást tölti le, amelyiket kiválasztod.
-- **Új részek:** azok a sorozatrészek, amelyek hiányoznak a könyvtáradból, és megjelentek a trackeren.
-- **Saját média:** ami már megvan a lemezen.
-- **NFO-címkék:** az adatlapon minden kiadásnál látszik a videó (felbontás, kodek, bitráta), a hangsávok és a feliratok, a kiadás NFO-jából kiolvasva (lásd lent).
-- **Lejátszás a Jellyfinben:** a lemezen lévő filmek és sorozatok adatlapján egy gomb új lapon megnyitja a címet a Jellyfinben (ehhez a Beállításokban egy Jellyfin API-kulcs kell).
-- **Új részek (03):** a menüben zárójelben látszik, hány új rész vár letöltésre.
-- A felület magyar, és mobilon is használható.
+- **Felfedezés, Filmek, Sorozatok:** ami most került fel a trackereidre, felbontás és nyelv szerint szűrve.
+- **Keresés:** bármely film vagy sorozat, akkor is, ha nem friss.
+- **Kérés és Letöltés:** a Kérés a legjobb megfelelő kiadást tölti le, a Letöltés pontosan azt, amelyiket kiválasztod.
+- **Sorozatok:** egy rész, egy évad, vagy egy évadcsomagból csak a hiányzó részek.
+- **Mappába rakás:** a kész letöltés a filmek vagy a sorozatok közé kerül, rendezett névvel. Nem foglal dupla helyet, és a megosztás is megy tovább.
+- **Várólista:** ha egy filmből még nincs megfelelő kiadás, figyeli, és letölti, amint megjelenik.
+- **Követés:** a követett sorozatok új részeit magától letölti, vagy csak jelzi.
+- **Törlés:** film, rész, évad vagy egész sorozat, csak a médiatárból vagy a letöltőből is.
+- **Saját média és Lejátszás:** a Jellyfin vagy a Plex alapján tudja, mi van már meg, és onnan nyitja meg.
+- **NFO-címkék:** az adatlapon minden kiadásnál látszik a videó, a hang és a felirat.
+
+A felület magyar, mobilon is használható.
 
 ## Mi kell hozzá
 
-- Docker és Docker Compose (2.24 vagy újabb).
-- **Prowlarr**, benne a trackereiddel (indexerekkel).
-- **Radarr** (filmek) és **Sonarr** (sorozatok).
-- Nem kötelező: egy [TMDB API-kulcs](https://www.themoviedb.org/settings/api), ha magyar leírásokat szeretnél.
-- Nem kötelező: **Jellyfin** és egy API-kulcs hozzá (Vezérlőpult → API-kulcsok), ha az adatlapról akarod indítani a lejátszást.
+- Docker és Docker Compose (2.24 vagy újabb), amd64 vagy arm64 gépen.
+- **Prowlarr**, benne a trackereiddel.
+- **qBittorrent**, ez tölt le.
+- **Jellyfin** vagy **Plex**. Nélküle is letölt, de nem tudja, mi van már meg a lemezen.
+- Egy ingyenes [TMDB API-kulcs](https://www.themoviedb.org/settings/api): ebből ismeri fel a filmeket és a sorozatokat.
+
+Ami ezekből még nincs meg, azt a balimedia compose fájlja telepíti.
+
+## Mappák
+
+Minden egy lemezen legyen, ebben az elrendezésben:
+
+```
+/mnt/media            ← ezt adod meg a MEDIA_DIR sorban
+├── downloads         ← ide tölt a qBittorrent, külön almappába a filmeket és a sorozatokat
+└── media
+    ├── movies        ← ide kerülnek a kész filmek
+    └── tv            ← ide a sorozatok
+```
+
+A balimedia nem másol: ugyanaz a fájl két helyen látszik (hardlink). Ez csak akkor működik, ha
+
+1. a `downloads` és a `media` **ugyanazon a lemezen** van;
+2. a qBittorrent és a balimedia is **egyben, `/data` néven** kapja meg a lemezt, nem külön a letöltéseket és külön a médiát;
+3. a lejátszó is látja a `media` mappát (nála más is lehet a neve).
+
+A mellékelt compose fájl mindhármat így állítja be.
 
 ## Telepítés
 
-Kész Docker image-ből fut (`ghcr.io/szentirmaybali/balimedia`, amd64 és arm64, tehát Raspberry Pi-n is). Elég a compose fájl:
+Üres gépre a legegyszerűbb a telepítő, lásd az *A)* részt. Kézi telepítéshez, és ha már futnak appjaid:
 
 ```bash
 mkdir balimedia && cd balimedia
 curl -fsSLO https://raw.githubusercontent.com/szentirmaybali/balimedia/main/compose.yaml
-curl -fsSL https://raw.githubusercontent.com/szentirmaybali/balimedia/main/.env.example -o .env   # nem kötelező, lásd lent
-docker compose up -d
+curl -fsSL https://raw.githubusercontent.com/szentirmaybali/balimedia/main/.env.example -o .env
 ```
 
-Utána nyisd meg a `http://<a-gép-címe>:8095` oldalt. Ha a 8095-ös port foglalt, a `compose.yaml` fájlban a `ports` sorban írd át.
+### A) Még semmi nincs a gépen
 
-### Az *arr appok konfigurációs mappái (ajánlott)
-
-Ha a balimedia olvashatja a Prowlarr, a Radarr és a Sonarr konfigurációs mappáját, két dolgot tud:
-
-- **kiolvassa az API-kulcsokat**, így nem kell bemásolnod őket;
-- a Prowlarr mappájából **megjeleníti az NFO-címkéket**. Ehhez a trackerek belépését használja, amelyet a Prowlarr már tárol, ezért nem lép be külön a trackerekre.
-
-A `.env` fájlba írd be a mappák helyét. Mindegyik az a mappa, amelyben az adott app `config.xml` fájlja van, és bárhol lehet:
+**A telepítővel** (Ubuntun és Debianon a Dockert is felteszi, ha kéred):
 
 ```bash
-PROWLARR_CONFIG=/opt/arr/prowlarr
-RADARR_CONFIG=/opt/arr/radarr
-SONARR_CONFIG=/opt/arr/sonarr
+curl -fsSLO https://raw.githubusercontent.com/szentirmaybali/balimedia/main/telepito.sh
+bash telepito.sh
 ```
 
-A balimedia csak olvassa ezeket a mappákat, írni nem tud beléjük. Ha egy app másik gépen fut, hagyd ki a sorát. Ilyenkor a kulcsát kézzel kell bemásolnod, és ha a Prowlarr az, akkor az NFO-címkék nem jelennek meg. Minden más ugyanúgy működik.
+Megkérdezi a mappákat, a lejátszót, egy közös fiókot és a TMDB-kulcsot, majd megmutatja, mit fog csinálni, és csak igen után kezdi el. Létrehozza a mappákat, elindítja az appokat, és összeköti őket: a Prowlarr, a qBittorrent, a Jellyfin és a balimedia ugyanazt a fiókot kapja. Neked csak a trackereidet kell felvenned a Prowlarrban. Ha félbeszakad, indítsd el újra, onnan folytatja.
+
+**Kézzel:**
+
+1. Hozd létre a mappákat a médialemezen (a példában `/mnt/media`):
+
+   ```bash
+   sudo mkdir -p /mnt/media/downloads /mnt/media/media/movies /mnt/media/media/tv
+   sudo chown "$(id -u):$(id -g)" /mnt/media/downloads /mnt/media/media /mnt/media/media/movies /mnt/media/media/tv
+   ```
+
+2. A `.env` fájlban írd be a mappát, és hogy mit telepítsen. A Jellyfin helyett vagy mellett lehet `plex` is:
+
+   ```bash
+   MEDIA_DIR=/mnt/media
+   COMPOSE_PROFILES=prowlarr,qbittorrent,jellyfin
+   ```
+
+   Ha az `id -u` vagy az `id -g` nem 1000-et ír ki, a `PUID` és a `PGID` sort is töltsd ki.
+
+3. Indítás: `docker compose up -d`
+
+4. Állítsd be az appokat (a `gép` helyére a szerver címe kerül):
+
+   - **Prowlarr**, `http://gép:9696`: adj meg egy belépést, majd az *Indexers* oldalon vedd fel a trackereidet.
+   - **qBittorrent**, `http://gép:8080`: a felhasználónév `admin`, az első, ideiglenes jelszót a `docker logs qbittorrent` írja ki. A *Tools → Options → Web UI* oldalon adj meg sajátot, mert az ideiglenes minden indításkor változik.
+   - **Jellyfin**, `http://gép:8096`: hozd létre a fiókod, majd vegyél fel egy *Filmek* könyvtárat a `/data/media/movies`, és egy *Sorozatok* könyvtárat a `/data/media/tv` mappával. Kulcsot a *Vezérlőpult → API-kulcsok* oldalon hozhatsz létre.
+   - **Plex**, `http://gép:32400/web`: ugyanez a két könyvtár kell. Az új szervert a fiókodhoz kell kötni: az első indítás előtt tedd a `.env` fájl `PLEX_CLAIM` sorába a [plex.tv/claim](https://www.plex.tv/claim) oldalon kapott kódot.
+
+### B) Már fut nálad Prowlarr, qBittorrent vagy lejátszó
+
+A meglévő konténereidhez a balimedia nem nyúl. A `.env` fájlban:
+
+- `MEDIA_DIR`: az a mappa, amelyet a qBittorrented `/data` néven lát.
+- `COMPOSE_PROFILES`: csak az, ami még hiányzik. Ha minden megvan, maradjon üres.
+- `PROWLARR_CONFIG`: a Prowlarr konfigurációs mappája.
+
+Az ellenőrző megnézi a futó appjaidat és a mappáik bekötését, és kiírja, mi kerüljön a `.env` fájlba. Nem módosít semmit:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/szentirmaybali/balimedia/main/telepito.sh
+bash telepito.sh --check
+```
+
+Ha a letöltések és a média egy közös mappában, `/data` néven szerepelnek, jó. Ha a mappáid neve más (például `/data/letoltesek`), azt a Beállításokban adhatod meg. Ha viszont a qBittorrent más útvonalon látja a lemezt, például csak `/downloads` néven, a mappába rakás nem fog működni: előbb a qBittorrent csatolását kell átírnod.
+
+Végül `docker compose up -d`.
+
+**Ha az appjaid nem adnak ki portot a gépre,** mert közös Docker-hálózatban futnak, tegyél a compose fájl mellé egy `compose.override.yaml` fájlt a hálózat nevével (`docker network ls`), és a Beállításokban a konténerek nevét add meg címnek, például `http://prowlarr:9696`:
+
+```yaml
+services:
+  balimedia:
+    networks: [default, arr]
+networks:
+  arr:
+    external: true
+    name: a-hálózat-neve
+```
 
 ## Első indítás
 
-1. **Fiók:** az első megnyitáskor választasz egy felhasználónevet és egy jelszót.
-2. **Beállítások → Automatikus felismerés:** megkeresi a három appot a szokásos portokon (9696, 7878, 8989). Ha a konfigurációs mappák be vannak csatolva, a kulcsokat is kitölti. Ha nem, a kulcsot az adott appban a *Settings → General* oldalon találod.
-3. **Trackerek:** jelöld be, melyik Prowlarr-indexereket figyelje. Mindegyikhez adhatsz rövid címkét és NFO-címet (lásd lent).
-4. **Letöltési cél:** válaszd ki a Radarr és a Sonarr minőségprofilját és gyökérmappáját. Ehhez lásd a következő részt.
-5. **Mentés.** Az első lekérés azonnal elindul, utána 15 percenként fut.
+Nyisd meg a `http://gép:8095` oldalt.
 
-### Ha az appok Docker-hálózatban futnak
+1. **Fiók:** válassz felhasználónevet és jelszót.
+2. **Prowlarr:** az *Automatikus felismerés* megtalálja, és a kulcsát is kitölti, ha látja a konfigurációs mappáját. Mentsd el.
+3. **Trackerek:** pipáld ki, melyiket figyelje. A *kategóriák* között szűkítheted, honnan jöjjenek a kiadások.
+4. **qBittorrent:** cím, felhasználónév, jelszó és a mappák. A mappák alatt zölden látszik, ha minden rendben.
+5. **TMDB-kulcs**, nyelv és legkisebb felbontás.
+6. **Lejátszók:** a Jellyfinhez cím és kulcs kell, a Plexhez elég a *Belépés a Plexszel* gomb.
+7. **Mentés.** Az első lekérés azonnal elindul, utána 15 percenként fut.
 
-A balimedia alapból a gépen keresztül éri el a Prowlarrt, a Radarrt és a Sonarrt (`host.docker.internal`), ehhez az appoknak ki kell adniuk a portjukat a gépre. Ha nem adják ki, mert egy közös Docker-hálózatban futnak:
+## Ha valami nem működik
 
-1. Nézd meg a hálózat nevét: `docker network ls`.
-2. A `compose.yaml` végén vedd ki a `#` jelet a `networks:` soroknál (a szolgáltatásnál és a fájl végén), és írd be a hálózat nevét.
-3. `docker compose up -d`, majd a Beállításokban újra *Automatikus felismerés*: a konténernevükön találja meg őket, például `http://sonarr:8989`.
+Először futtasd le: `bash telepito.sh --check`. A Dockert, az appokat, a mappákat és a balimedia kapcsolatait is végignézi.
 
-## NFO-címkék
+| Amit látsz | Ok és megoldás |
+|---|---|
+| a `docker compose` a `MEDIA_DIR` hiányára panaszkodik | A `.env` fájl nincs a `compose.yaml` mellett, vagy nincs benne a sor. |
+| „a balimedia nem látja: …” | A mappa nem létezik a lemezen, vagy a `MEDIA_DIR` nem a megfelelő mappára mutat. |
+| „a két mappa nem egy lemezen van” | A letöltések és a média külön lemezen vagy külön csatoláson van. Lásd a *Mappák* részt. |
+| a qBittorrent jó jelszóra is elutasít | A kívülről látható portja nem egyezik a saját Web UI portjával (`WEBUI_PORT`), vagy a sok hibás próba miatt egy időre kitiltotta a balimediát: indítsd újra. |
+| a kész film nem jelenik meg a lejátszóban | A lejátszó könyvtára nem azt a mappát nézi, ahová a balimedia tesz (`media/movies`, `media/tv`). |
+| nincsenek NFO-címkék | A `PROWLARR_CONFIG` nem a Prowlarr konfigurációs mappájára mutat, vagy a Prowlarr másik gépen fut. |
+| nem találja a gépen futó appot | Az app nem ad ki portot a gépre (lásd *B*), vagy a gép tűzfala nem engedi be a Docker-hálózatot. |
 
-Az adatlap a kiadás NFO-jából olvassa ki a videó, a hang és a felirat adatait. Ehhez a Prowlarr konfigurációs mappája legyen becsatolva (`PROWLARR_CONFIG`): a balimedia a tracker belépését abból veszi, amelyet a Prowlarr már tárol, ezért nem lép be külön.
+A napló: `docker logs balimedia`.
 
-Az **NFO-címet** (a tracker azon oldalát, amely egy kiadás NFO-ját mutatja) a balimedia **magától megkeresi** a tracker egy kiadásoldalán, és kitölti a Beállításokban, amint figyeli a trackert. A Beállításokban a *Keresés* gombbal azonnal is kérheted. Ha nem találja, kézzel is megadhatod: `{id}` a kiadás száma a tracker-oldal címéből, például `https://tracker.example/nfo.php?id={id}`. A *Próba* gomb mentés előtt beolvas egy NFO-t a beírt címmel.
+## Frissítés
 
-Az NFO-t kiadásonként egyszer tölti le, és elmenti: az adatlap megnyitásakor, illetve minden lekérés után a háttérben legfeljebb 20 újat, a legfrissebbekkel kezdve, hogy a listák is a pontos felbontással szűrjenek. A videó bitrátája az adatlap Minőség oszlopában látszik. Ha az NFO megadja a képméretet, a kiadás felbontását is abból veszi, mert az pontosabb a fájlnévnél.
+```bash
+docker compose pull && docker compose up -d
+```
 
-## Csak magyar hangú letöltés: a minőségprofil
+A beállítások a `data/` mappában maradnak. Benne vannak a kulcsaid is, ezért **a `data/` mappát és a `.env` fájlt ne oszd meg senkivel**. Mentéshez állítsd le a balimediát, és másold el a `data/` mappát.
 
-A balimedia a listákban a kiadás neve alapján szűr nyelvre. A **letöltést viszont a Radarr és a Sonarr profilja dönti el**. Ha csak magyar kiadást szeretnél, állíts be egy ilyen profilt mindkét appban:
+### Radarros és Sonarros telepítésről
 
-1. *Settings → Custom Formats → +*: a neve legyen `Hungarian`. Adj hozzá egy *Language* feltételt `Hungarian` értékkel, és jelöld be rajta a *Required* opciót.
-2. *Settings → Profiles*: nyiss meg vagy hozz létre egy profilt. A `Hungarian` formátumot pontozd **100**-ra, és a *Minimum Custom Format Score* mezőt is állítsd **100**-ra.
-3. A balimedia Beállítások oldalán ezt a profilt válaszd ki.
+Ha a balimediát korábban Radarral és Sonarral állítottad be, a frissítés után is úgy működik tovább, a régi `compose.yaml` fájloddal is. Az önálló működéshez:
 
-Így a Radarr és a Sonarr elutasítja a nem magyar kiadásokat. Kivétel az adatlap **Letöltés** gombja: az mindig pontosan azt a kiadást tölti le, amelyikre rányomtál.
+1. Állítsd le, és másold el a `data/` mappát.
+2. Töltsd le az új `compose.yaml` fájlt, és a `.env` fájlba írd be a `MEDIA_DIR` sort. A beállításaid megmaradnak: az új fájl ugyanazt a `data/` mappát használja.
+3. Indítsd el, és a Beállításokban töltsd ki a TMDB és a qBittorrent adatait, majd pipáld be az *Áttérés az önálló működésre* sort.
+
+Visszaút a beállítások oldalán nincs, csak a mentésből.
 
 ## Jó tudni
 
-- A Prowlarr egy lekéréskor trackerenként csak a legfrissebb kb. 15–25 kiadást adja vissza; a balimedia a filmeket és a sorozatokat külön kéri le. Ha a lekérési gyakoriság sokkal ritkább 15 percnél, kiadások maradhatnak ki.
-- Ha a trackered külön kategóriában tartja a magyar kiadásokat, a Beállításokban a tracker **kategóriák** listáiban válaszd ki csak azokat: így minden lekért kiadás magyar lesz, és több jut belőlük a listákba. Ha bepipálod, hogy *a kiválasztott kategóriák mind magyar nyelvűek*, az onnan jövő kiadások akkor is magyarnak számítanak, ha a nevükben nincs `HUN`.
-- Minden beállítás a `data/balimedia.db` fájlban van, az API-kulcsokkal együtt. A `.env` csak az első indításkor tölti ki a Beállításokat, később már nincs hatása. **A `data/` mappát és a `.env` fájlt ne oszd meg senkivel.**
-- Frissítés: `docker compose pull && docker compose up -d`. A beállítások és az adatok a `data/` mappában maradnak.
+- A Prowlarr trackerenként csak a legfrissebb kb. 15–25 kiadást adja vissza egy lekérésre, filmből és sorozatból külön. 15 percnél sokkal ritkább frissítésnél kiadások maradhatnak ki.
+- A nyelvet a kiadás nevéből ismeri fel (például `HUN`). Ha a trackered külön kategóriában tartja a magyar kiadásokat, válaszd ki azokat a *kategóriák* között, és pipáld be, hogy mind magyar nyelvű.
+- Az NFO-címet, vagyis a tracker NFO-t mutató oldalát magától megkeresi. Ha nem találja, kézzel is megadhatod: `{id}` a kiadás száma, például `https://tracker.example/nfo.php?id={id}`. A *Próba* gomb mentés előtt kipróbálja.
+- A trackerekre nem lép be külön: a Prowlarrban tárolt belépést használja, és a Prowlarr mappáját csak olvassa.
+- A balimedia magától csak a saját letöltéseit kezeli (`balimedia-film` és `balimedia-sorozat` kategória). Fájlt nem ír felül, és magától nem töröl.
+- Törölni csak te tudsz, a *Törlés* gombbal. Előtte látod a pontos fájlokat, és hogy mióta osztod őket. A *Mindenhonnan* a letöltőből is kiveszi, a régi, nem a balimediával indított letöltést is; ez végleges, nincs lomtár.
+- Ha egy évadcsomagból csak néhány részt törölsz, azok a médiatárból tűnnek el, a csomag épen marad a letöltőben. Hely akkor szabadul fel, ha a csomag minden részét törlöd.
 
 ## Fejlesztés
-
-A forráskód ebben a repóban van. Saját image építése és a tesztek:
 
 ```bash
 git clone https://github.com/szentirmaybali/balimedia.git && cd balimedia
 docker build -q -t balimedia . && docker run --rm balimedia python -m pytest -q
 ```
 
-A forrásból épített image futtatásához a `compose.yaml`-ban az `image:` sort cseréld `build: .`-ra.
+A forrásból épített image futtatásához tegyél a compose fájl mellé egy `compose.override.yaml` fájlt: `services: { balimedia: { build: ., image: balimedia:dev } }`.

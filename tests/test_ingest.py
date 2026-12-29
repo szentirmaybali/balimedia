@@ -68,7 +68,7 @@ def test_ingest_groups_releases_and_skips_unmatched():
     prowlarr, libs = make_clients()
     stats = ingest.run(conn, prowlarr, libs, [1])
 
-    assert stats == {"seen": 5, "new": 4, "matched": 3, "unmatched": 1, "errors": 0}
+    assert stats == {"seen": 5, "new": 4, "matched": 3, "unmatched": 1, "skipped": 0, "errors": 0}
     titles = db.query_titles(conn, 0)
     assert {t["title"] for t in titles} == {"Straw Dogs", "Lawmen: Bass Reeves"}
     straw = next(t for t in titles if t["kind"] == MOVIE)

@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Saját média{% endblock %}
+{% block main %}
+  {% set films = mine|selectattr("kind", "equalto", "movie")|list %}{% set series = mine|selectattr("kind", "equalto", "series")|list %}
+  <div class="row-head page-head">
+    <div><div class="eyebrow">könyvtár · {{ mine|length }} cím</div><h1 class="page">Saját média</h1></div>
+    {% if films and series %}<nav class="tabs" aria-label="Mit mutasson">
+      {% for value, label in (("", "mind"), ("movie", "filmek · " ~ films|length), ("series", "sorozatok · " ~ series|length)) %}<a href="/media{{ "?kind=" ~ value if value }}" class="{{ "on" if only == value }}">{{ label }}</a>{% endfor %}
+    </nav>{% else %}<span></span>{% endif %}
+    <span></span>
+  </div>
+  {% if mine %}
+  {% for id, heading, part in (("filmek", "Filmek", films), ("sorozatok", "Sorozatok", series)) if part and (not only or not (films and series) or part[0].kind == only) %}
+  <div class="row-head" id="{{ id }}"><div><div class="eyebrow">{{ part|length }} cím</div><h2>{{ heading }}</h2></div></div>
+  <div class="grid">{% for i in part %}{% include "lib_card.html" %}{% endfor %}</div>
+  {% endfor %}
+  {% elif standalone and not players_on %}<div class="empty">ehhez egy lejátszó kell (Jellyfin vagy Plex), add meg a <a href="/settings#players">beállításokban</a></div>
+  {% else %}<div class="empty">még nincs semmi a lemezen</div>{% endif %}
+{% endblock %}

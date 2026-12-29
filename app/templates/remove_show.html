@@ -1,0 +1,31 @@
+{# the deletion dialog of a series, or of the episodes ticked in a season; the server looks at everything again before it deletes #}
+<dialog class="remove" aria-labelledby="remove-title" hx-on::load="if (!this.open) this.showModal()">
+{% if done is defined %}
+  <h2 id="remove-title">{{ done }}</h2>
+  {% for line in lines %}<p>{{ line }}</p>{% endfor %}
+  <div class="acts"><button type="button" onclick="location.reload()">Rendben</button></div>
+{% else %}
+  {% set able = files|selectattr("id")|list %}
+  <form hx-post="/titles/{{ t.id }}/delete" hx-target="closest dialog" hx-swap="outerHTML" hx-disabled-elt="find button[type=submit]">
+  {% for c in codes %}<input type="hidden" name="code" value="{{ c }}">{% endfor %}<input type="hidden" name="seen" value="{{ seen }}">
+  <h2 id="remove-title">{{ t.name }}{{ " · " ~ what if what else " · az egész sorozat" }} törlése</h2>
+  {% if error %}<div class="note bad">{{ error }}</div>{% endif %}
+  {% if client_error %}<div class="note warn">{{ client_error }}. Amíg nem válaszol, a letöltőből nem lehet törölni.</div>{% endif %}
+  {% if files or running %}<p>{{ able|length }} fájl · {{ size|gb }}{% if able|selectattr("subs")|list %} · a felirataikkal együtt{% endif %}</p>
+  <ul class="files">
+    {% for f in files %}<li><b class="mono">{{ f.name }}</b>{% if f.why %}<small class="warn">innen nem törölhető: {{ f.why }}</small>{% else %}<small>{{ f.size|gb }}
+      {%- for d in f.downloads %} · a letöltő osztja {{ d.days|days }}, arány {{ "%.2f"|format(d.ratio) }}{% endfor %}{% if f.kept %} · csomagban van a letöltőben{% endif %}</small>{% endif %}</li>{% endfor %}
+    {% for d in running %}<li><b class="mono">{{ d.name }}</b><small>a letöltőben van, a sorozatok között nincs · csak a „Mindenhonnan” választással törölhető</small></li>{% endfor %}
+  </ul>{% else %}<p>Ebből nincs semmi a lemezen.</p>{% endif %}
+  {% if short_shared %}<div class="note warn">{{ short_shared|length }} letöltést 3 napnál rövidebb ideje osztasz. A tracker büntetheti a korai törlést.</div>{% endif %}
+  {% for d in staying %}<div class="note warn">Ebben a letöltésben más is van, ezért a letöltőben mindenképp marad, és a helye sem szabadul fel: <span class="mono">{{ d.name }}</span></div>{% endfor %}
+  <fieldset>
+    {% if not codes %}<label><input type="radio" name="mode" value="list" required {{ "checked" if mode == "list" }}><span><b>Csak a listáimról</b><small>Az Elrejtve lapra kerül, és nem követed tovább. Minden fájl megmarad, a letöltő osztja tovább, a Saját médiában is látszik.</small></span></label>{% endif %}
+    {% if able %}<label><input type="radio" name="mode" value="library" required {{ "checked" if mode == "library" }}><span><b>A lejátszóból is</b><small>Törlődik a médiatárból, a letöltőben nem változik semmi. {% if library_frees %}{{ library_frees|gb }} szabadul fel.{% else %}Hely nem szabadul fel, mert a letöltő osztja tovább.{% endif %}</small></span></label>{% endif %}
+    {% if not client_error and (gone or able and not staying) %}<label><input type="radio" name="mode" value="all" required {{ "checked" if mode == "all" }}><span><b>Mindenhonnan</b><small>A médiatárból és a letöltőből is, a fájlokkal együtt{% if frees %}: {{ frees|gb }} szabadul fel{% endif %}. <b>Végleges, nincs lomtár.</b></small></span></label>{% endif %}
+  </fieldset>
+  <small>Amit törölsz, azt a követés nem tölti le újra magától, kézzel bármikor kérheted.</small>
+  <div class="acts">{% if not codes or able or gone %}<button type="submit" class="danger">Törlés</button>{% endif %}<button type="button" class="ghost" onclick="this.closest('dialog').remove()">Mégse</button></div>
+  </form>
+{% endif %}
+</dialog>

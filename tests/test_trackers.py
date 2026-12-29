@@ -19,11 +19,8 @@ def test_first_known_counts_set_up_trackers_as_seen():
     assert trackers.first_known(now, watched=(1,), configured={"trackerb": "x"}) == {"1": "TrackerA", "2": "TrackerB"}
 
 
-def test_rename_keys_and_in_arr():
+def test_rename_keys():
     assert trackers.rename_keys({"trackerb": "TB", "trackera": "TA"}, "TrackerB", "TrackerB2") == {"trackerb2": "TB", "trackera": "TA"}
-    arr = [{"name": "TrackerA (Prowlarr)"}]
-    assert trackers.in_arr("TrackerA", arr) and not trackers.in_arr("TrackerC", arr)
-    assert trackers.in_arr("TrackerA", None) is None  # the app did not answer
 
 
 def test_sync_banner_rename_and_seen(monkeypatch, tmp_path):
@@ -57,7 +54,7 @@ def test_sync_banner_rename_and_seen(monkeypatch, tmp_path):
 
     del listing[0]  # watched TrackerA deleted from Prowlarr: the poll skips it
     asked = []
-    monkeypatch.setattr(main.ingest, "run", lambda conn, p, libs, ids, *a: asked.append(ids) or {"new": 0, "matched": 0})
+    monkeypatch.setattr(main.ingest, "run", lambda conn, p, libs, ids, *a, **kw: asked.append(ids) or {"new": 0, "matched": 0})
     monkeypatch.setattr(main, "translate", lambda: None)
     monkeypatch.setattr(main, "refresh_collection", lambda: None)
     main.poll_once()

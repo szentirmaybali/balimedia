@@ -1,22 +1,35 @@
-<div class="actions" id="actions">
+<div class="actions" id="actions"{% if standalone and t.kind == "series" %} hx-get="/titles/{{ t.id }}/actions" hx-trigger="grabbed from:body" hx-swap="outerHTML"{% endif %}>
   {% if t.status == "new" and t.kind == "series" %}
-    <a class="btn" href="#seasons">Évadok és részek kiválasztása ↓</a>
+    {% if standalone %}<a class="btn" href="#kiadasok">Évadok ↓</a>{% include "follow.html" %}
+    {% else %}<a class="btn" href="#seasons">Évadok és részek kiválasztása ↓</a>{% endif %}
     <button class="ghost" hx-post="/titles/{{ t.id }}/hidden?view=detail" hx-target="#actions" hx-swap="outerHTML">Elrejt</button>
   {% elif t.status == "new" %}
-    <button hx-post="/titles/{{ t.id }}/request?view=detail" hx-target="#actions" hx-swap="outerHTML" hx-disabled-elt="this">
+    {% if can_download %}<button hx-post="/titles/{{ t.id }}/request?view=detail" hx-target="#actions" hx-swap="outerHTML" hx-disabled-elt="this">
       <svg viewBox="0 0 24 24"><path d="M12 4v12m0 0-5-5m5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      Kérés → {{ "Radarr" if t.kind == "movie" else "Sonarr" }}{{ " · " ~ tracker if tracker }}</button>
+      Kérés → {{ "legjobb kiadás" if standalone else "Radarr" if t.kind == "movie" else "Sonarr" }}{{ " · " ~ tracker if tracker }}</button>{% endif %}
     <button class="ghost" hx-post="/titles/{{ t.id }}/hidden?view=detail" hx-target="#actions" hx-swap="outerHTML">Elrejt</button>
+  {% elif t.status == "waiting" %}
+    <span class="tag waiting">Várólistán</span>
+    <button hx-post="/titles/{{ t.id }}/request?view=detail" hx-target="#actions" hx-swap="outerHTML" hx-disabled-elt="this">{{ "Letöltés" if t.wait_found else "Keresés most" }}{{ " · " ~ tracker if tracker }}</button>
+    <button class="ghost" hx-post="/titles/{{ t.id }}/wait" hx-vals='{"auto": {{ 0 if t.wait_auto else 1 }}}' hx-target="#actions" hx-swap="outerHTML"
+            title="Ha ki van kapcsolva, csak jelzem, hogy megjelent">Automatikus letöltés: {{ "be" if t.wait_auto else "ki" }}</button>
+    <button class="ghost" hx-post="/titles/{{ t.id }}/new?view=detail" hx-target="#actions" hx-swap="outerHTML">Leveszem</button>
+    <span class="wait">{% if t.wait_found %}<b>megjelent:</b> {{ t.wait_found }}{% if t.wait_note %} · nem indult el: {{ t.wait_note }}, később újra próbálom{% endif %}
+      {%- else %}{{ "letöltöm" if t.wait_auto else "jelzem" }}, amint megjelenik: {{ wish(t).label }} · {{ "csak innen: " ~ t.wait_tracker if t.wait_tracker else "bármelyik tracker" }}{% endif %}</span>
   {% elif t.status == "hidden" %}
     <span class="tag hidden">Elrejtve</span>
     <button class="ghost" hx-post="/titles/{{ t.id }}/new?view=detail" hx-target="#actions" hx-swap="outerHTML">Visszaállít</button>
   {% else %}
-    <span class="tag {{ t.status }}">{{ "Könyvtárban" if t.status == "have" else "Letöltésre vár" }}{{ " · " ~ t.file_res ~ "p" if t.kind == "movie" and t.file_res }}{{ " · új rész: " ~ t.new_eps|join(", ") if t.new_eps }}</span>
-    {% if t.status == "have" and jellyfin_on %}<span hx-get="/titles/{{ t.id }}/play" hx-trigger="load" hx-swap="outerHTML"></span>{% endif %}
-    {% if t.kind == "movie" and t.status == "have" and t.arr_id %}
+    <span class="tag {{ t.status }}">{{ "Könyvtárban" if t.status == "have" else "Letöltésre vár" }}{{ " · " ~ t.file_res ~ "p" if t.kind == "movie" and t.file_res }}{{ " · új rész: " ~ t.new_eps|span if t.new_eps }}</span>
+    {% if standalone and t.status == "requested" %}{% if t.kind == "movie" %}{% include "progress.html" %}{% else %}{% include "show_progress.html" %}{% endif %}{% endif %}
+    {% if t.status == "have" and players_on %}<span hx-get="/titles/{{ t.id }}/play" hx-trigger="load" hx-swap="outerHTML"></span>{% endif %}
+    {% if standalone and t.kind == "series" %}{% include "follow.html" %}{% endif %}
+    {% if t.kind == "movie" and t.status == "have" and t.arr_id and not standalone %}
     <button class="ghost" hx-post="/titles/{{ t.id }}/search" hx-swap="outerHTML" hx-disabled-elt="this"
             title="A Radarr újra keres, és lecseréli a fájlt, ha a minőségprofil jobbat enged">Jobb minőség keresése</button>
     {% endif %}
   {% endif %}
+  {% if standalone and t.kind == "movie" and (t.status in ("have", "requested", "hidden") or has_import(t.id)) %}<button class="ghost" hx-get="/titles/{{ t.id }}/delete" hx-target="body" hx-swap="beforeend">Törlés…</button>{% endif %}
+  {% if standalone and t.kind == "series" and t.status in ("have", "requested", "hidden") %}<button class="ghost" hx-get="/titles/{{ t.id }}/delete" hx-target="body" hx-swap="beforeend">Sorozat törlése…</button>{% endif %}
   {% if error %}<span class="err">{{ error }}</span>{% endif %}
 </div>

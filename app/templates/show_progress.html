@@ -1,0 +1,8 @@
+{# the downloads of a series that are not in place yet; asked again while there is something to wait for #}
+{% set all = show_downloads(t.id) %}{% set bad = all|selectattr("error")|list %}{% set running = all|rejectattr("error")|list %}
+<span class="show-progress"{% if running %} hx-get="/titles/{{ t.id }}/actions" hx-trigger="every 5s" hx-target="#actions" hx-swap="outerHTML"{% endif %}>
+  {% for g in bad %}<span class="progress bad" title="{{ g.name }}"><b>{{ g.codes|span }} letöltve, de nincs a sorozatok között:</b> {{ g.error }}
+    <button class="ghost sm" hx-post="/titles/{{ t.id }}/import" hx-target="#actions" hx-swap="outerHTML" hx-disabled-elt="this">Újra</button></span>{% endfor %}
+  {% for g in running[:4] %}<span class="progress{{ " bad" if g.state and g.state.stuck }}" title="{{ g.name }}"><b>{{ g.codes|span }}</b> · {% if g.state %}{{ g.state.label }}{% if g.state.detail %} · {{ g.state.detail }}{% endif %}{% if g.state.done %} · mappába rakás…{% endif %}<i style="width:{{ g.state.percent }}%"></i>{% else %}a letöltő most nem mutatja{% endif %}</span>{% endfor %}
+  {% if running|length > 4 %}<span class="wait">és még {{ running|length - 4 }} letöltés</span>{% endif %}
+</span>

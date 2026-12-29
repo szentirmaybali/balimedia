@@ -11,14 +11,14 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS titles (
     id          INTEGER PRIMARY KEY,
     kind        TEXT NOT NULL,              -- movie | series
-    ext_id      INTEGER NOT NULL,           -- tmdbId (movie) / tvdbId (series)
+    ext_id      INTEGER NOT NULL,           -- tmdbId (movie) / tvdbId (series; -tmdbId when it has none)
     imdb        TEXT,
     title       TEXT NOT NULL,
     year        INTEGER,
     poster      TEXT,
     overview    TEXT,
     lookup_json TEXT NOT NULL,              -- Radarr/Sonarr lookup object, needed to add it
-    status      TEXT NOT NULL DEFAULT 'new',-- new | requested (in library, no file yet) | have | hidden
+    status      TEXT NOT NULL DEFAULT 'new',-- new | requested (in library, no file yet) | have | hidden | waiting
     arr_id      INTEGER,                    -- id in Radarr/Sonarr when in the library
     file_res    INTEGER,                    -- movie: resolution of the file on disk
     missing     TEXT NOT NULL DEFAULT '[]', -- series: JSON episode codes monitored, without file, not queued
@@ -40,6 +40,33 @@ CREATE TABLE IF NOT EXISTS releases (
     title_id   INTEGER REFERENCES titles(id) -- NULL = could not be matched
 );
 CREATE INDEX IF NOT EXISTS releases_title ON releases(title_id);
+CREATE TABLE IF NOT EXISTS imports (       -- standalone mode: finished downloads put among the movies, or why not
+    hash     TEXT PRIMARY KEY,             -- the download client's id
+    title_id INTEGER NOT NULL REFERENCES titles(id),
+    name     TEXT NOT NULL,
+    path     TEXT,                         -- where the movie is; NULL = failed
+    res      INTEGER NOT NULL DEFAULT 0,
+    size     INTEGER NOT NULL DEFAULT 0,
+    error    TEXT,
+    at       TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS grabs (         -- standalone mode: series downloads we started
+    hash     TEXT PRIMARY KEY,             -- the download client's id
+    title_id INTEGER NOT NULL REFERENCES titles(id),
+    guid     TEXT NOT NULL,
+    name     TEXT NOT NULL,
+    codes    TEXT NOT NULL,                -- the episodes it brings, ',' between them
+    at       TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS episodes (      -- standalone mode: episodes put among the series
+    hash     TEXT NOT NULL,                -- the download it came from
+    code     TEXT NOT NULL,                -- S01E02
+    title_id INTEGER NOT NULL REFERENCES titles(id),
+    path     TEXT,                         -- NULL = the user has deleted it since: not put back by itself
+    res      INTEGER NOT NULL DEFAULT 0,
+    at       TEXT NOT NULL,
+    PRIMARY KEY (hash, code)
+);
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL                       -- JSON
@@ -74,7 +101,16 @@ TITLE_COLS = {"arr_id": "INTEGER", "file_res": "INTEGER",
               "overview_tr": "TEXT", "overview_tr_lang": "TEXT",
               # series only, from TMDB: its status ("Returning Series", "Ended", "Canceled", ...), next episode date,
               # last air date, and when it was asked (unix time; NULL = never)
-              "tv_status": "TEXT", "tv_next": "TEXT", "tv_last": "TEXT", "tv_checked": "REAL"}
+              "tv_status": "TEXT", "tv_next": "TEXT", "tv_last": "TEXT", "tv_checked": "REAL",
+              # waiting list (status 'waiting'): only from this tracker ('' = any), download by itself?, when it was last
+              # searched for (unix time; NULL = search at the next poll), the newest release seen then (rowid),
+              # what fits now, and why it was not downloaded
+              "wait_tracker": "TEXT NOT NULL DEFAULT ''", "wait_auto": "INTEGER NOT NULL DEFAULT 1", "wait_checked": "REAL",
+              "wait_seen": "INTEGER NOT NULL DEFAULT 0", "wait_found": "TEXT", "wait_note": "TEXT",
+              # standalone mode, series: followed since (date; NULL = not followed)
+              "followed": "TEXT",
+              # standalone mode: what this title may be downloaded in, NULL = as on the settings page ('' = any language)
+              "want_res": "INTEGER", "want_lang": "TEXT"}
 
 
 def _migrate(conn) -> None:
@@ -87,10 +123,17 @@ def _migrate(conn) -> None:
             conn.execute(f"UPDATE releases SET {col} = ? WHERE guid = ?", (fn(name), guid))
     if "nfo" not in cols:  # the release's NFO text from the tracker: NULL = not fetched yet, '' = it has none
         conn.execute("ALTER TABLE releases ADD COLUMN nfo TEXT")
+    if "feed" not in cols:  # 1 = was in a tracker's newest list, 0 = only found by a search (not shown among the new ones)
+        conn.execute("ALTER TABLE releases ADD COLUMN feed INTEGER NOT NULL DEFAULT 1")
+        conn.execute("ALTER TABLE releases ADD COLUMN peers INTEGER")  # how many share it, as of the last search
+    if "sent" not in cols:  # standalone mode: 1 = we gave it to the download client
+        conn.execute("ALTER TABLE releases ADD COLUMN sent INTEGER NOT NULL DEFAULT 0")
     for guid, name, nfo, res in conn.execute("SELECT guid, name, nfo, resolution FROM releases").fetchall():
         best = resolution(name, nfo)  # every start: name-reading or NFO-reading fixes apply to stored releases
         if best != res:
             conn.execute("UPDATE releases SET resolution = ? WHERE guid = ?", (best, guid))
+    if "error" not in {r["name"] for r in conn.execute("PRAGMA table_info(grabs)")}:  # why its episodes could not be put in place
+        conn.execute("ALTER TABLE grabs ADD COLUMN error TEXT")
     tcols = {r["name"] for r in conn.execute("PRAGMA table_info(titles)")}
     for col, sqltype in TITLE_COLS.items():
         if col not in tcols:
@@ -109,6 +152,11 @@ def title_by_imdb(conn, kind: str, imdb: str):
 def upsert_title(conn, kind: str, item: dict, in_library: bool) -> int:
     ext_id = item["tmdbId"] if kind == "movie" else item["tvdbId"]
     ts = now()
+    if kind == "series" and item.get("tmdbId"):  # stored before TMDB knew its TVDB id
+        row = conn.execute("SELECT id FROM titles WHERE kind = 'series' AND ext_id = ?", (-item["tmdbId"],)).fetchone()
+        if row:
+            touch_title(conn, row[0])
+            return row[0]
     conn.execute(
         """INSERT INTO titles (kind, ext_id, imdb, title, year, poster, overview, lookup_json,
                                status, first_seen, last_seen)
@@ -134,9 +182,261 @@ def add_release(conn, release: dict, title_id: int | None) -> None:
     )
 
 
+def in_feed(conn, guid: str) -> None:
+    """A release first stored by a search has now shown up among the newest ones."""
+    conn.execute("UPDATE releases SET feed = 1 WHERE guid = ? AND feed = 0", (guid,))
+
+
+def add_found(conn, release: dict, title_id: int) -> None:
+    """Store a search result, or refresh the one we have."""
+    if not has_release(conn, release["guid"]):
+        add_release(conn, release, title_id)
+        conn.execute("UPDATE releases SET feed = 0 WHERE guid = ?", (release["guid"],))
+    conn.execute("UPDATE releases SET peers = ?, title_id = COALESCE(title_id, ?) WHERE guid = ?",
+                 (release.get("seeders"), title_id, release["guid"]))
+
+
+def set_sent(conn, title_id: int, guid: str) -> None:
+    conn.execute("UPDATE releases SET sent = 1 WHERE guid = ?", (guid,))
+    set_status(conn, title_id, "requested")
+
+
+def forget_download(conn, title_id: int) -> None:
+    """Its download is gone from the client: the movie can be requested again (unless an earlier one is in place)."""
+    conn.execute("UPDATE releases SET sent = 0 WHERE title_id = ? AND NOT EXISTS (SELECT 1 FROM imports i WHERE i.title_id = releases.title_id "
+                 "AND i.path IS NOT NULL AND substr(releases.name, 1, length(i.name)) = i.name)", (title_id,))
+    conn.execute("DELETE FROM imports WHERE title_id = ? AND path IS NULL", (title_id,))
+    set_status(conn, title_id, "have" if imports_of(conn, title_id) else "new")
+
+
+def wait_for(conn, title_id: int, tracker: str, checked: float | None) -> None:
+    """Put a movie on the waiting list, or change what it waits for."""
+    conn.execute("UPDATE titles SET wait_auto = 1 WHERE id = ? AND status != 'waiting'", (title_id,))
+    conn.execute("UPDATE titles SET status = 'waiting', wait_tracker = ? WHERE id = ?", (tracker, title_id))
+    waited(conn, title_id, checked, None, None)
+
+
+def waited(conn, title_id: int, checked: float | None, found: str | None, note: str | None) -> None:
+    """A waiting movie was searched for."""
+    conn.execute("UPDATE titles SET wait_checked = ?, wait_found = ?, wait_note = ?, wait_seen = "
+                 "(SELECT COALESCE(MAX(rowid), 0) FROM releases WHERE title_id = titles.id) WHERE id = ?",
+                 (checked, found, note, title_id))
+    conn.commit()
+
+
+def releases_since(conn, title_id: int, rowid: int) -> list[dict]:
+    return [dict(r) for r in conn.execute("SELECT * FROM releases WHERE title_id = ? AND rowid > ?", (title_id, rowid))]
+
+
+def imports_of(conn, title_id: int) -> list[dict]:
+    """The movie files we put in place, best first."""
+    return [dict(r) for r in conn.execute(
+        "SELECT * FROM imports WHERE title_id = ? AND path IS NOT NULL ORDER BY res DESC, at DESC", (title_id,))]
+
+
+def movie_deleted(conn, title_id: int, paths, hashes, res: int | None, coming: bool) -> None:
+    """The user deleted these files, and took these downloads out of the client. `res`: of the best version that is left (None =
+    none is); coming: another download of it is still running. A download that stays keeps its row, or it would be put back."""
+    for item in hashes:
+        row = conn.execute("SELECT name FROM imports WHERE hash = ?", (item["hash"],)).fetchone()
+        conn.execute("UPDATE releases SET sent = 0 WHERE title_id = ? AND substr(name, 1, length(?)) = ?",
+                     (title_id, *[row["name"] if row else item["name"]] * 2))
+        conn.execute("DELETE FROM imports WHERE hash = ?", (item["hash"],))
+    for path in paths:
+        conn.execute("UPDATE imports SET path = NULL, error = '' WHERE title_id = ? AND path = ?", (title_id, path))
+    conn.execute("UPDATE titles SET file_res = ?, status = CASE WHEN status = 'hidden' THEN status WHEN ? THEN 'requested' WHEN ? THEN 'have' ELSE 'new' END "
+                 "WHERE id = ?", (res, coming, res is not None, title_id))
+    conn.commit()
+
+
+def import_records(conn, title_id: int) -> list[dict]:
+    """Every finished download of a movie, also what was deleted since or could not be put in place (path NULL)."""
+    return [dict(r) for r in conn.execute("SELECT name, path FROM imports WHERE title_id = ?", (title_id,))]
+
+
+def sync_media(conn, on_disk: dict[int, int], is_file) -> None:
+    """Movies follow what Jellyfin has ({tmdbId: resolution}). One we have just put in place counts too, while its file
+    exists: Jellyfin needs a moment. A running request keeps its status, and so does a waiting one until it is there."""
+    for t in conn.execute("SELECT id, ext_id, status FROM titles WHERE kind = 'movie' AND status IN ('new', 'have', 'requested', 'waiting')").fetchall():
+        res = on_disk.get(t["ext_id"])
+        if res is None:
+            ours = imports_of(conn, t["id"])
+            for gone in [f for f in ours if not is_file(f["path"])]:
+                # the row stays, or the still shared download would be put back 20 seconds after the user deleted the movie
+                conn.execute("UPDATE imports SET path = NULL, error = '' WHERE hash = ?", (gone["hash"],))
+            res = next((f["res"] for f in ours if is_file(f["path"])), None)
+        keep = t["status"] == "requested" or (t["status"] == "waiting" and res is None)
+        status = t["status"] if keep else "new" if res is None else "have"
+        conn.execute("UPDATE titles SET status = ?, file_res = ? WHERE id = ?", (status, res, t["id"]))
+    conn.commit()
+
+
+def sync_shows(conn, on_disk: set[int], is_file) -> None:
+    """Series follow the players too: `have` = at least one episode is on the disk (TMDB ids), or one we have put there."""
+    for path in {r[0] for r in conn.execute("SELECT path FROM episodes WHERE path IS NOT NULL")}:
+        if not is_file(path):
+            conn.execute("UPDATE episodes SET path = NULL WHERE path = ?", (path,))
+    ours = {r[0] for r in conn.execute("SELECT title_id FROM episodes WHERE path IS NOT NULL")}
+    for t in conn.execute("SELECT id, status, lookup_json FROM titles WHERE kind = 'series' AND status IN ('new', 'have')").fetchall():
+        status = "have" if t["id"] in ours or json.loads(t["lookup_json"]).get("tmdbId") in on_disk else "new"
+        if status != t["status"]:
+            conn.execute("UPDATE titles SET status = ? WHERE id = ?", (status, t["id"]))
+    conn.commit()
+
+
+def series_by_tmdb(conn) -> dict[int, sqlite3.Row]:
+    """TMDB id -> {id, status}: series rows are keyed by the TVDB id."""
+    return {r["tmdb"]: r for r in conn.execute(
+        "SELECT id, status, json_extract(lookup_json, '$.tmdbId') AS tmdb FROM titles WHERE kind = 'series'") if r["tmdb"]}
+
+
+def follow(conn, title_id: int, on: bool) -> None:
+    """Followed from today: only episodes aired after this will be fetched by themselves."""
+    conn.execute("UPDATE titles SET followed = CASE WHEN ? THEN COALESCE(followed, ?) END WHERE id = ? AND kind = 'series'",
+                 (on, now()[:10], title_id))
+    conn.commit()
+
+
+def add_grab(conn, title_id: int, item: str, rel: dict, codes) -> None:
+    """A series release was given to the download client; a second time (other episodes of the same pack) the codes add up."""
+    old = conn.execute("SELECT codes FROM grabs WHERE hash = ?", (item,)).fetchone()
+    codes = sorted(set(codes) | set(old[0].split(",") if old and old[0] else ()))
+    conn.execute("INSERT OR REPLACE INTO grabs (hash, title_id, guid, name, codes, at) VALUES (?, ?, ?, ?, ?, ?)",
+                 (item, title_id, rel["guid"], rel["name"], ",".join(codes), now()))
+    conn.execute("DELETE FROM episodes WHERE hash = ? AND path IS NULL", (item,))  # asked for again: put it back
+    follow(conn, title_id, True)
+    set_sent(conn, title_id, rel["guid"])
+
+
+def grabs_of(conn, title_id: int) -> list[dict]:
+    return [dict(r, codes=[c for c in r["codes"].split(",") if c]) for r in
+            conn.execute("SELECT * FROM grabs WHERE title_id = ? ORDER BY at", (title_id,))]
+
+
+def coming(conn, title_id: int) -> list[dict]:
+    """The downloads that still have an episode to put in place, with only those codes; one of unknown content counts until
+    something came of it."""
+    out = []
+    for g in grabs_of(conn, title_id):
+        there = {r[0] for r in conn.execute("SELECT code FROM episodes WHERE hash = ?", (g["hash"],))}
+        left = [c for c in g["codes"] if c not in there]
+        if left or g["error"] or not (g["codes"] or there):
+            out.append(dict(g, codes=left))
+    return out
+
+
+def own_episodes(conn, title_id: int) -> dict[str, int]:
+    """{code: resolution} of the episodes we have put in place."""
+    return dict(conn.execute("SELECT code, MAX(res) FROM episodes WHERE title_id = ? AND path IS NOT NULL GROUP BY code", (title_id,)).fetchall())
+
+
+def add_episodes(conn, title_id: int, item: str, codes, path: str, res: int) -> None:
+    conn.executemany("INSERT OR IGNORE INTO episodes (hash, code, title_id, path, res, at) VALUES (?, ?, ?, ?, ?, ?)",
+                     [(item, c, title_id, path, res, now()) for c in codes])
+    conn.commit()
+
+
+def grab_done(conn, item: str, error: str | None) -> None:
+    """A download is complete: what it did not bring is missing again, unless there is a reason to show."""
+    if error is None:
+        conn.execute("UPDATE grabs SET codes = (SELECT COALESCE(GROUP_CONCAT(code), '') FROM (SELECT code FROM episodes WHERE hash = ? ORDER BY code)) "
+                     "WHERE hash = ?", (item, item))
+    conn.execute("UPDATE grabs SET error = ? WHERE hash = ?", (error, item))
+    conn.commit()
+
+
+def settled(conn, title_id: int) -> set[str]:
+    """Episodes that are not to be fetched by themselves any more: they came once, or the user took their download away."""
+    return {r[0] for r in conn.execute("SELECT code FROM episodes WHERE title_id = ?", (title_id,))}
+
+
+def own_paths(conn, title_id: int) -> list[tuple[str, str]]:
+    """(path, code) of the episodes we have put in place."""
+    return [tuple(r) for r in conn.execute("SELECT path, code FROM episodes WHERE title_id = ? AND path IS NOT NULL", (title_id,))]
+
+
+def episodes_deleted(conn, title_id: int, codes, paths, hashes) -> None:
+    """The user deleted these files and took these downloads out of the client. The codes stay noted, also of files that were
+    not ours, so following does not fetch them again."""
+    conn.executemany("UPDATE episodes SET path = NULL WHERE title_id = ? AND path = ?", [(title_id, p) for p in paths])
+    conn.executemany("INSERT OR IGNORE INTO episodes (hash, code, title_id, at) VALUES (?, ?, ?, ?)",
+                     [(f"deleted:{title_id}", c, title_id, now()) for c in codes])
+    forget_grabs(conn, {r[0] for r in conn.execute("SELECT hash FROM grabs")} - set(hashes))
+    settle_shows(conn)
+
+
+def fresh_offers(conn, title_id: int, since: str) -> list[dict]:
+    """Releases of a series that came up among the newest ones since that day."""
+    return [dict(r) for r in conn.execute("SELECT episodes, resolution, langs, indexer FROM releases WHERE title_id = ? AND feed = 1 "
+                                          "AND published >= ? AND episodes != ''", (title_id, since))]
+
+
+def arrived(conn, limit: int = 20) -> list[dict]:
+    """The last episodes put in place: one row for each series and day."""
+    rows = conn.execute("SELECT e.title_id, t.title, substr(e.at, 1, 10) AS day, GROUP_CONCAT(DISTINCT e.code) AS codes, MAX(e.res) AS res "
+                        "FROM episodes e JOIN titles t ON t.id = e.title_id WHERE e.path IS NOT NULL "
+                        "GROUP BY e.title_id, day ORDER BY MAX(e.at) DESC LIMIT ?", (limit,))
+    return [dict(r, codes=sorted(r["codes"].split(","))) for r in rows]
+
+
+def forget_grabs(conn, known) -> None:
+    """Series downloads that are gone from the client: their episodes can be asked for again, but do not come by themselves."""
+    for g in conn.execute("SELECT hash, title_id, guid FROM grabs").fetchall():
+        if g["hash"] not in known:
+            left = next((c["codes"] for c in coming(conn, g["title_id"]) if c["hash"] == g["hash"]), [])
+            conn.executemany("INSERT OR IGNORE INTO episodes (hash, code, title_id, at) VALUES (?, ?, ?, ?)",
+                             [(g["hash"], c, g["title_id"], now()) for c in left])
+            conn.execute("DELETE FROM grabs WHERE hash = ?", (g["hash"],))
+            conn.execute("UPDATE releases SET sent = 0 WHERE guid = ?", (g["guid"],))
+    conn.execute("UPDATE titles SET status = 'new' WHERE kind = 'series' AND status = 'requested' AND arr_id IS NULL "
+                 "AND id NOT IN (SELECT title_id FROM grabs)")
+    conn.commit()
+
+
+def settle_shows(conn) -> None:
+    """A requested series with nothing left to wait for is in the library (or, when all of it is gone, new again)."""
+    for (tid,) in conn.execute("SELECT id FROM titles WHERE kind = 'series' AND status = 'requested' AND arr_id IS NULL").fetchall():
+        if not coming(conn, tid):
+            conn.execute("UPDATE titles SET status = ? WHERE id = ?", ("have" if own_episodes(conn, tid) else "new", tid))
+    conn.commit()
+
+
+def put_back(conn, title_id: int) -> bool:
+    """Was a movie of ours deleted from the library? Then forget that, so its download is put in place again."""
+    return conn.execute("DELETE FROM imports WHERE title_id = ? AND path IS NULL AND error = ''", (title_id,)).rowcount > 0
+
+
+def import_error(conn, title_id: int) -> str:
+    row = conn.execute("SELECT error FROM imports WHERE title_id = ? AND path IS NULL ORDER BY at DESC LIMIT 1", (title_id,)).fetchone()
+    return row[0] if row else ""
+
+
+def sent_resolution(conn, title_id: int, name: str) -> int:
+    """Resolution of a download: that of the release we sent (its NFO counts), else what the name says."""
+    rows = conn.execute("SELECT name, resolution FROM releases WHERE title_id = ? AND sent = 1", (title_id,)).fetchall()
+    known = [r["resolution"] for r in rows if r["name"].startswith(name)] or ([rows[0]["resolution"]] if len(rows) == 1 else [])
+    return (known and known[0]) or resolution_of(name)
+
+
+def add_import(conn, title_id: int, item: dict, path: str | None, res: int, size: int, error: str | None) -> None:
+    conn.execute("INSERT OR REPLACE INTO imports (hash, title_id, name, path, res, size, error, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                 (item["hash"], title_id, item["name"], path, res, size, error, now()))
+    if path:
+        conn.execute("UPDATE titles SET status = 'have', file_res = ? WHERE id = ?", (imports_of(conn, title_id)[0]["res"], title_id))
+    conn.commit()
+
+
 def library_titles(conn, kind: str) -> list:
     """Titles the library sync must look at (hidden ones keep their status)."""
     return conn.execute("SELECT * FROM titles WHERE kind = ? AND status != 'hidden'", (kind,)).fetchall()
+
+
+def forget_arr(conn) -> None:
+    """Standalone mode: what Radarr/Sonarr once said about a title (its id there, the episodes missing there) must not count
+    any more: it showed old lists of missing episodes, and kept a finished download from being settled."""
+    conn.execute("UPDATE titles SET arr_id = NULL, missing = '[]', queued = '[]' "
+                 "WHERE arr_id IS NOT NULL OR missing != '[]' OR queued != '[]'")
+    conn.commit()
 
 
 def set_library_state(conn, title_id: int, status: str, arr_id=None, file_res=None,
@@ -158,10 +458,16 @@ def get_title(conn, title_id: int):
 
 def query_titles(conn, min_res: int, kind: str | None = None, statuses=None,
                  title_id: int | None = None, tracker: str | None = None, language: str = "",
-                 limit: int = 300) -> list[dict]:
+                 limit: int = 300, any_release: bool = False, marked: bool = False,
+                 followed: bool = False) -> list[dict]:
     """Titles with at least one qualifying release (>= min_res, from `tracker`, in `language` unless ''),
     or with title_id: that one title even without such a release (then latest/best are None).
+    any_release: no release is needed and none is filtered (movies found by a search, not in the new lists).
+    followed: only followed series.
+    marked: a series counts only by releases that mark a season or episode.
     Newest upload first. latest/best are computed over qualifying releases only."""
+    if any_release:
+        min_res, language, tracker = 0, "", None
     on, args = "r.title_id = t.id AND r.resolution >= ?", [min_res]
     if language:
         on += " AND r.langs LIKE ?"
@@ -169,8 +475,12 @@ def query_titles(conn, min_res: int, kind: str | None = None, statuses=None,
     if tracker:
         on += " AND r.indexer = ?"
         args.append(tracker)
+    if title_id is None and not any_release:
+        on += " AND r.feed = 1"
+        if marked:
+            on += " AND (t.kind = 'movie' OR r.episodes != '')"
     # one title by id: also without a qualifying release (library-only titles); lists: only with one
-    join = "LEFT JOIN" if title_id is not None else "JOIN"
+    join = "LEFT JOIN" if title_id is not None or any_release else "JOIN"
     sql = ("SELECT t.*, MAX(r.published) AS latest, MAX(r.resolution) AS best, "
            "GROUP_CONCAT(r.episodes) AS ep_codes, GROUP_CONCAT(DISTINCT r.indexer) AS indexers "
            f"FROM titles t {join} releases r ON {on} WHERE 1=1")
@@ -180,6 +490,8 @@ def query_titles(conn, min_res: int, kind: str | None = None, statuses=None,
     if statuses:
         sql += f" AND t.status IN ({','.join('?' * len(statuses))})"
         args.extend(statuses)
+    if followed:
+        sql += " AND t.followed IS NOT NULL"
     if title_id is not None:
         sql += " AND t.id = ?"
         args.append(title_id)
@@ -190,7 +502,7 @@ def query_titles(conn, min_res: int, kind: str | None = None, statuses=None,
 
 def releases_of(conn, title_id: int) -> list[dict]:
     return [dict(r) for r in conn.execute(
-        "SELECT guid, indexer, name, published, size, info_url, resolution, langs, episodes, nfo FROM releases "
+        "SELECT guid, indexer, name, published, size, info_url, resolution, langs, episodes, nfo, peers, sent FROM releases "
         "WHERE title_id = ? ORDER BY published DESC", (title_id,))]
 
 
@@ -217,7 +529,7 @@ def nfo_todo(conn, indexers, limit: int) -> list:
         return []
     return conn.execute(
         "SELECT r.guid, r.info_url, r.indexer FROM releases r JOIN titles t ON t.id = r.title_id "
-        f"WHERE r.nfo IS NULL AND t.status != 'hidden' AND lower(r.indexer) IN ({','.join('?' * len(names))}) "
+        f"WHERE r.nfo IS NULL AND r.feed = 1 AND t.status != 'hidden' AND lower(r.indexer) IN ({','.join('?' * len(names))}) "
         "ORDER BY r.published DESC LIMIT ?", (*names, limit)).fetchall()
 
 
@@ -255,6 +567,7 @@ def _enrich(t: dict) -> dict:
     ratings = item.get("ratings") or {}
     rating = (ratings.get("imdb") or ratings.get("tmdb") or {}).get("value") or ratings.get("value")
     t.update(
+        tmdb_id=item.get("tmdbId"),
         fanart=images.get("fanart"),
         genres=item.get("genres", []),
         runtime=item.get("runtime"),
@@ -323,7 +636,9 @@ def new_episodes(missing: list[str], codes) -> list[str]:
 
 def release_state(t: dict, r: dict) -> str:
     """For the detail table: 'get' = worth downloading, 'have' = already covered by the library."""
-    if t["status"] not in ("have", "requested") or t.get("arr_id") is None:
+    if r.get("sent") and t["status"] == "requested":
+        return "queued"
+    if t["status"] not in ("have", "requested") or (t.get("arr_id") is None and not t.get("file_res")):
         return "get"
     if t["kind"] == "movie":
         return "get" if (t.get("file_res") or 0) < r["resolution"] else "have"

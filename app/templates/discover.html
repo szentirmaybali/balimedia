@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block main %}
+  {% if standalone %}{% include "search_box.html" %}{% endif %}
   {% for eyebrow, heading, href, filterable, items, empty in rows %}
     {% if items or empty %}
     <div class="row-head">

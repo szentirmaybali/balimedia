@@ -1,0 +1,13 @@
+{# standalone mode: the quality and language this one title may be downloaded in #}
+    <form class="wish" hx-post="/titles/{{ t.id }}/wish" hx-trigger="change" hx-swap="none" autocomplete="off">
+      <label>Nyelv<select name="lang">
+        <option value="default">alap ({{ lang_label|lower }})</option>
+        <option value="any" {{ "selected" if t.want_lang == "" }}>bármely nyelv</option>
+        {% for code, l in all_langs.items() %}<option value="{{ code }}" {{ "selected" if t.want_lang == code }}>{{ l[0]|lower }}</option>{% endfor %}
+      </select></label>
+      <label>Minőség<select name="res">
+        <option value="default">alap ({{ min_res }}p-től)</option>
+        {% for r in resolutions %}<option value="{{ r }}" {{ "selected" if t.want_res == r }}>{{ r }}p-től</option>{% endfor %}
+      </select></label>
+      <span>Csak {{ "erre a filmre" if t.kind == "movie" else "erre a sorozatra" }} szól: ami nem felel meg, halvány, és csak kézzel tölthető le.</span>
+    </form>

@@ -1,0 +1,6 @@
+<button class="ghost{{ " on" if t.followed }}" hx-post="/titles/{{ t.id }}/follow" hx-vals='{"on": {{ 0 if t.followed else 1 }}}' hx-target="#actions" hx-swap="outerHTML"
+            title="{{ "Már nem figyelem" if t.followed else "Most nem tölt le semmit, csak a mától vetített részeket" }}">{{ "✓ Követve" if t.followed else "Követés" }}</button>
+    {% if t.followed %}<button class="ghost" hx-post="/titles/{{ t.id }}/follow" hx-vals='{"auto": {{ 0 if t.wait_auto else 1 }}}' hx-target="#actions" hx-swap="outerHTML"
+            title="Ha ki van kapcsolva, az új részeket csak jelzem">Automatikus letöltés: {{ "be" if t.wait_auto else "ki" }}</button>
+    <span class="wait">{% if t.new_eps %}<b>megjelent:</b> {{ t.new_eps|span }} · {% endif %}{{ "letöltöm" if t.wait_auto else "jelzem" }} a {{ t.followed|hu_date }} óta vetített részeket, amint megjelennek: {{ wish(t).label }}
+      {%- if t.wait_note %} · nem indult el: {{ t.wait_note }}, később újra próbálom{% endif %}</span>{% endif %}
