@@ -1,4 +1,4 @@
-"""Standalone mode: what is on the disk, as the players (Jellyfin, Plex) know it: they have already read every file. Movies
+"""What is on the disk, as the players (Jellyfin, Plex) know it: they have already read every file. Movies
 are tied to ours by TMDB id only; one the player could not identify is shown, but never taken for a movie we know."""
 from .arr import MOVIE, SERIES
 

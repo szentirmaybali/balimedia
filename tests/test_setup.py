@@ -10,7 +10,7 @@ from app import auth, config, db, detect, setup
 
 
 def test_prowlarr_gets_the_account_once(monkeypatch):
-    monkeypatch.setattr(detect, "find_key", lambda app: "k" * 32)
+    monkeypatch.setattr(detect, "find_key", lambda: "k" * 32)
     host, puts = {"id": 1, "authenticationMethod": "none", "port": 9696}, []
 
     def server(req):
@@ -22,7 +22,7 @@ def test_prowlarr_gets_the_account_once(monkeypatch):
     for _ in range(2):
         assert setup.set_up_prowlarr("http://p", "bali", "jelszo-123", httpx.MockTransport(server), 0) == "k" * 32
     assert len(puts) == 1 and puts[0]["port"] == 9696 and puts[0]["password"] == puts[0]["passwordConfirmation"] == "jelszo-123"
-    monkeypatch.setattr(detect, "find_key", lambda app: None)
+    monkeypatch.setattr(detect, "find_key", lambda: None)
     with pytest.raises(setup.SetupError):
         setup.set_up_prowlarr("http://p", "bali", "x", httpx.MockTransport(server), 0)
 

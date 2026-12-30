@@ -134,7 +134,7 @@ def site(monkeypatch, tmp_path):
     from fastapi.testclient import TestClient
     c = TestClient(main.app, follow_redirects=False)
     c.post("/login", data={"username": "bali", "password": "jelszo-123", "password2": "jelszo-123"})
-    config.save(main.conn, {"mode": "own", "prowlarr_key": "k", "tmdb_key": "t", "indexer_ids": [1], "jellyfin_key": "j"})
+    config.save(main.conn, {"prowlarr_key": "k", "tmdb_key": "t", "indexer_ids": [1], "jellyfin_key": "j"})
     main.reconfigure()
     return main, c
 

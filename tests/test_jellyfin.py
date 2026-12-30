@@ -38,8 +38,7 @@ def test_play_button_on_the_detail_page(monkeypatch, tmp_path):
     c = TestClient(main.app, follow_redirects=False)
     c.post("/login", data={"username": "bali", "password": "jelszo-123", "password2": "jelszo-123"})
     with main.lock:
-        config.save(main.conn, {"prowlarr_key": "a", "radarr_key": "b", "sonarr_key": "c", "indexer_ids": [1],
-                                "radarr_profile": 7, "radarr_root": "/m", "sonarr_profile": 7, "sonarr_root": "/t"})
+        config.save(main.conn, {"prowlarr_key": "a", "tmdb_key": "t", "indexer_ids": [1]})
         tid = db.upsert_title(main.conn, "movie", {"tmdbId": 5, "title": "Film", "imdbId": "tt5"}, in_library=True)
     main.reconfigure()
     r = c.get(f"/titles/{tid}/play")

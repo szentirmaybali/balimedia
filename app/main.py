@@ -13,14 +13,15 @@ from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from fastapi import Depends, FastAPI, Form, HTTPException, Query, Request
+from fastapi import FastAPI, Form, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import auth, config, db, detect, grab, importer, ingest, jellyfin, langs, library, media, movies, nfo, plex, qbit, remover, seasons, shows, tmdb, trackers
+from . import auth, config, db, detect, importer, ingest, jellyfin, langs, media, movies, nfo, plex, qbit, remover, shows, tmdb, trackers
 from . import arr
-from .arr import MOVIE, SERIES, Library, Prowlarr
+from .arr import MOVIE, SERIES, Prowlarr
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -35,7 +36,7 @@ templates.env.filters["span"] = shows.span
 templates.env.filters["noyear"] = db.display_name  # "The Messengers (2015)" next to its year -> "The Messengers"
 STATIC = Path(__file__).parent / "static"
 templates.env.globals["css_v"] = int((STATIC / "app.css").stat().st_mtime)  # cache-bust
-libs: dict[str, Library] = {}
+libs: dict[str, movies.TmdbMovies] = {}  # who recognizes the movies and the series; empty without a TMDB key
 
 
 _play_links: dict[tuple, tuple[float, str]] = {}  # (title id, player) -> (when, link or ''), kept for 10 minutes
@@ -59,22 +60,16 @@ def reconfigure() -> None:
     session_secret = secret
     prowlarr = Prowlarr(cfg.prowlarr_url, cfg.prowlarr_key)
     tmdb_client = tmdb.Tmdb(cfg.tmdb_key) if cfg.tmdb_key else None
-    if cfg.standalone:
-        new_libs = {MOVIE: movies.TmdbMovies(tmdb_client, cfg.language),
-                    SERIES: shows.TmdbShows(tmdb_client, cfg.language)} if tmdb_client else {}
-    else:
-        new_libs = {MOVIE: Library(MOVIE, cfg.radarr_url, cfg.radarr_key),
-                    SERIES: Library(SERIES, cfg.sonarr_url, cfg.sonarr_key)}
-    with lock:  # not under a running poll
+    new_libs = {MOVIE: movies.TmdbMovies(tmdb_client, cfg.language),
+                SERIES: shows.TmdbShows(tmdb_client, cfg.language)} if tmdb_client else {}
+    with lock:
         libs.clear()
         libs.update(new_libs)
-        if cfg.standalone:
-            db.forget_arr(conn)
     players = [make(url, key) for make, url, key in ((jellyfin.Jellyfin, cfg.jellyfin_url, cfg.jellyfin_key),
                                                      (plex.Plex, cfg.plex_url, cfg.plex_key)) if url and key]
-    qbit_client = qbit.Qbit(cfg.qbit_url, cfg.qbit_user, cfg.qbit_password) if cfg.standalone and cfg.qbit_url and cfg.qbit_password else None
+    qbit_client = qbit.Qbit(cfg.qbit_url, cfg.qbit_user, cfg.qbit_password) if cfg.qbit_url and cfg.qbit_password else None
     _play_links.clear()
-    templates.env.globals.update(standalone=cfg.standalone, can_download=bool(qbit_client) or not cfg.standalone, players_on=bool(players), min_res=cfg.min_resolution, lang=cfg.language, lang_label=langs.label(cfg.language))
+    templates.env.globals.update(can_download=bool(qbit_client), players_on=bool(players), min_res=cfg.min_resolution, lang=cfg.language, lang_label=langs.label(cfg.language))
 
 
 reconfigure()
@@ -82,15 +77,11 @@ stop = threading.Event()
 wake = threading.Event()  # set to poll now (after a settings save, on shutdown)
 VISIBLE = ("new", "waiting", "requested", "have")
 
-IN_LIBRARY = ("have", "requested")
-
-# Grid pages: path -> (heading, kind, statuses, tracker selector?, only series with new episodes?)
+# Grid pages: path -> (heading, kind, statuses, tracker selector?)
 PAGES = {
-    "episodes": ("Új részek", SERIES, IN_LIBRARY, True, True),
-    "movies": ("Filmek", MOVIE, VISIBLE, True, False),
-    "series": ("Sorozatok", SERIES, VISIBLE, True, False),
-    "requests": ("Letöltésre vár", None, ("requested", "waiting"), False, False),
-    "hidden": ("Elrejtve", None, ("hidden",), False, False),
+    "movies": ("Filmek", MOVIE, VISIBLE, True),
+    "series": ("Sorozatok", SERIES, VISIBLE, True),
+    "hidden": ("Elrejtve", None, ("hidden",), False),
 }
 
 
@@ -134,21 +125,28 @@ def sync_trackers(indexers: list[dict] | None = None, seen: bool = False) -> Non
     _tracker_news = {"new": found["new"], "gone": found["gone"]}
 
 
+_polling = threading.Lock()  # the poller and the Frissítés button take turns
+
+
 def poll_once() -> dict:
     if not cfg.configured:
         return {"new": 0, "matched": 0}
+    with _polling:
+        return _poll()
+
+
+def _poll() -> dict:
     sync_trackers()
     gone = set(_tracker_news["gone"])
     with lock:
         known = config.get_raw(conn, "known_indexers") or {}
-        ids = [i for i in cfg.indexer_ids if known.get(str(i), f"#{i}") not in gone]  # a deleted tracker is skipped
-        stats = ingest.run(conn, prowlarr, libs, ids, cfg.categories, cfg.language,
-                           sync_library=not cfg.standalone)
+    ids = [i for i in cfg.indexer_ids if known.get(str(i), f"#{i}") not in gone]  # a deleted tracker is skipped
+    stats = ingest.run(conn, prowlarr, libs, ids, cfg.categories, cfg.language, lock=lock)
     sync_downloads()
     translate()
     if tmdb_client:
         tmdb.fill_status(conn, lock, tmdb_client)
-    refresh_collection()
+    refresh_media()
     return stats
 
 
@@ -185,7 +183,7 @@ def sync_downloads() -> None:
     """A requested movie whose download was removed from the client can be requested again."""
     if not qbit_client:
         return
-    with _sending:  # not while a series release is being added: it would count as gone
+    with _sending:  # not while a release is being added: it would count as gone
         try:
             known, series = qbit_client.downloads(max_age=0), qbit_client.shows()
         except qbit.QbitError as e:  # not answering is not the same as empty
@@ -193,11 +191,9 @@ def sync_downloads() -> None:
             return
         with lock:
             db.forget_grabs(conn, series)
-    with lock:
-        rows = conn.execute("SELECT id, ext_id FROM titles WHERE kind = 'movie' AND status = 'requested'").fetchall()
-        for tid, ext_id in rows:
-            if ext_id not in known:
-                db.forget_download(conn, tid)
+            for tid, ext_id in conn.execute("SELECT id, ext_id FROM titles WHERE kind = 'movie' AND status = 'requested'").fetchall():
+                if ext_id not in known:
+                    db.forget_download(conn, tid)
 
 
 IMPORT_EVERY_S = 20
@@ -274,7 +270,7 @@ def import_episodes() -> int:
             unseen = next((f for f in files if not os.path.exists(f)), None)
             if unseen:
                 raise importer.ImportProblem(f"a balimedia nem látja a letöltött fájlt itt: {unseen}")
-            found = importer.episodes(files, shows.file_codes, alone)
+            found = importer.episodes(files, shows.file_codes, alone, t["title"])
             for codes, video, subs in found:
                 if set(codes) <= there:
                     continue
@@ -345,17 +341,6 @@ def translate() -> None:
         tmdb.fill(conn, lock, tmdb_client, cfg.language)
 
 
-def refresh_collection() -> None:
-    global _collection
-    if cfg.standalone:
-        refresh_media()
-        return
-    try:
-        _collection = library.collection(libs)
-    except Exception as e:
-        log.warning("collection refresh failed: %s", e)
-
-
 _media_seen = False  # the players have been asked since the start, whatever they answered
 _media: dict[str, list[dict]] = {}  # player -> its movies, as it last answered
 _media_shows: dict[str, list[dict]] = {}  # the same for its series
@@ -370,7 +355,7 @@ def _still_there(series: list[dict]) -> list[dict]:
 
 
 def refresh_media() -> None:
-    """Standalone mode: Saját média and the movies' statuses from the players. One that does not answer now counts with
+    """Saját média and the movies' statuses from the players. One that does not answer now counts with
     its last answer; until every one of them has answered once, no status changes."""
     global _collection, _media_seen
     _media_seen = True
@@ -409,14 +394,14 @@ def on_disk_item(tmdb_id: int, kind: str = MOVIE) -> dict | None:
 
 
 def my_media(request: Request, kind: str | None) -> list[dict]:
-    """Library items of one kind (None = both), each linked to its detail page (a library-only title
-    gets its row on the first click, via /library/{kind}/{ext_id})."""
-    if not _collection and not (cfg.standalone and _media_seen):  # a player that is down must not hold up every page
-        refresh_collection()
+    """Library items of one kind (None = both), each linked to its detail page (a title without a row gets it on the
+    first click, via /movie/{tmdb_id} or /show/{tmdb_id})."""
+    if not _collection and not _media_seen:  # a player that is down must not hold up every page
+        refresh_media()
     with lock:
-        known = {(r["kind"], r["ext_id"]): r["id"] for r in conn.execute("SELECT id, kind, ext_id FROM titles")}
-        if cfg.standalone:  # the players know series by their TMDB id
-            known |= {(SERIES, tmdb_id): r["id"] for tmdb_id, r in db.series_by_tmdb(conn).items()}
+        known = {(MOVIE, r["ext_id"]): r["id"] for r in conn.execute("SELECT id, ext_id FROM titles WHERE kind = 'movie'")}
+        # the players know series by their TMDB id, the rows by the TVDB id: the same number may be another series
+        known |= {(SERIES, tmdb_id): r["id"] for tmdb_id, r in db.series_by_tmdb(conn).items()}
         sent = {}
         for tid, tracker in conn.execute("SELECT DISTINCT title_id, indexer FROM releases WHERE sent = 1"):
             sent.setdefault(tid, []).append(tracker)
@@ -425,9 +410,8 @@ def my_media(request: Request, kind: str | None) -> list[dict]:
         if kind and i["kind"] != kind:
             continue
         tid = known.get((i["kind"], i["ext_id"]))
-        href = f"/title/{tid}" if tid else f"/library/{i['kind']}/{i['ext_id']}"
-        if cfg.standalone and not tid:
-            href = f"/{'movie' if i['kind'] == MOVIE else 'show'}/{i['ext_id']}" if i["ext_id"] else ""  # "" = the player could not tell which one it is
+        href = (f"/title/{tid}" if tid else f"/{'movie' if i['kind'] == MOVIE else 'show'}/{i['ext_id']}" if i["ext_id"]
+                else "")  # the player could not tell which one it is
         out.append(dict(i, href=href, trackers=i["trackers"] or sorted(sent.get(tid, []), key=str.lower)))
     return out
 
@@ -547,18 +531,6 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 SESSION = "balimedia_session"
 
 
-def needs_own() -> None:
-    """Routes of the standalone mode only."""
-    if not cfg.standalone:
-        raise HTTPException(404)
-
-
-def needs_arr() -> None:
-    """Routes that work through Radarr/Sonarr do not exist in standalone mode."""
-    if cfg.standalone:
-        raise HTTPException(404)
-
-
 def go(request: Request, url: str) -> Response:
     """Redirect; htmx requests get HX-Redirect so the whole page moves, not just the swapped part."""
     if request.headers.get("HX-Request"):
@@ -649,13 +621,13 @@ def _options(v: dict) -> dict:
 
 def settings_page(request: Request, draft: dict | None = None, message: str = "", error: str = ""):
     values = config.as_dict(cfg) | (draft or {})
-    status = {"prowlarr": detect.check("prowlarr", values["prowlarr_url"], values["prowlarr_key"])}
+    status = {"prowlarr": detect.check(values["prowlarr_url"], values["prowlarr_key"])}
     status["tmdb"] = tmdb.Tmdb(cfg.tmdb_key, timeout=6).check() if cfg.tmdb_key else (False, "nincs kulcs")
     for make in (jellyfin.Jellyfin, plex.Plex):
         url, key = values.get(f"{make.name}_url"), getattr(cfg, f"{make.name}_key")
         status[make.name] = make(url, key, timeout=6).check() if url and key else (False, "nincs beállítva")
     status["qbit"] = qbit_client.check() if qbit_client else (False, "nincs jelszó")
-    status["folders"] = importer.check(cfg.qbit_folder, cfg.movie_folder, cfg.show_folder) if cfg.standalone else (False, "mentés után ellenőrzi")
+    status["folders"] = importer.check(cfg.qbit_folder, cfg.movie_folder, cfg.show_folder)
     opts = _options(values)
     if opts.get("indexers") is not None:
         if not draft:
@@ -677,10 +649,11 @@ def settings_view(request: Request, saved: int = 0):
 
 @app.post("/settings", response_class=HTMLResponse)
 async def settings_save(request: Request):
-    form = await request.form()
+    return await run_in_threadpool(save_settings, request, await request.form())  # it waits for `lock` and for Prowlarr
+
+
+def save_settings(request: Request, form):
     values: dict = {}
-    if form.get("mode") == config.OWN:  # an older install leaving Radarr/Sonarr
-        values["mode"] = config.OWN
     if "prowlarr_url" in form:
         values["prowlarr_url"] = str(form["prowlarr_url"]).strip().rstrip("/")
     key = str(form.get("prowlarr_key", "")).strip()
@@ -719,13 +692,16 @@ async def settings_save(request: Request):
     if values.get("language", "") not in ("", *langs.LANGS):
         values["language"] = cfg.language
     if "poll_minutes" in values:
-        values["poll_minutes"] = max(5, int(values["poll_minutes"] or 15))
+        minutes = str(values["poll_minutes"] or 15).strip()
+        if not minutes.isdecimal():
+            return settings_page(request, error="A Frissítés (perc) mezőbe egész szám kell. Semmit nem mentettem el.")
+        values["poll_minutes"] = max(5, int(minutes))
     try:
         with lock:
             config.save(conn, values)
     except (TypeError, ValueError) as e:
         return settings_page(request, error=f"Hibás érték: {e}")
-    was_ready, old_mode, old_lang, old_tmdb = cfg.configured, cfg.mode, cfg.language, cfg.tmdb_key
+    was_ready, old_lang, old_tmdb = cfg.configured, cfg.language, cfg.tmdb_key
     reconfigure()
     if cfg.language != old_lang:
         with lock:  # translations of the old language must not linger
@@ -736,8 +712,8 @@ async def settings_save(request: Request):
     if "indexers_shown" in form:
         sync_trackers(seen=True)  # every tracker on the page has now been seen
     log.info("settings saved (%s)", ", ".join(sorted(k for k in values if k not in config.SECRETS)))
-    if cfg.configured and (not was_ready or cfg.mode != old_mode):
-        wake.set()  # first complete setup in this mode: fetch the trackers now
+    if cfg.configured and not was_ready:
+        wake.set()  # the first complete setup: fetch the trackers now
     return go(request, "/settings?saved=1")
 
 
@@ -766,8 +742,7 @@ async def settings_nfo_test(request: Request):
     form = await request.form()
     indexer = int(form.get("indexer", 0) or 0)
     template = str(form.get(str(form.get("field", "")), "")).strip()
-    import anyio
-    return await anyio.to_thread.run_sync(nfo_test, indexer, template)
+    return await run_in_threadpool(nfo_test, indexer, template)
 
 
 def nfo_test(indexer: int, template: str) -> str:
@@ -797,7 +772,7 @@ def nfo_test(indexer: int, template: str) -> str:
 @app.post("/settings/detect", response_class=HTMLResponse)
 def settings_detect(request: Request):
     """Look for Prowlarr; the found address / key fill the form, still to be saved."""
-    draft, url, key = {}, detect.find_url("prowlarr"), detect.find_key("prowlarr")
+    draft, url, key = {}, detect.find_url(), detect.find_key()
     if url:
         draft["prowlarr_url"] = url
     if key and not cfg.prowlarr_key:
@@ -850,7 +825,7 @@ def plex_poll(plex_url: str = Form("")):
             with lock:
                 config.save(conn, {"plex_url": url, "plex_key": token})
             reconfigure()
-            threading.Thread(target=refresh_collection, daemon=True).start()
+            threading.Thread(target=refresh_media, daemon=True).start()
             log.info("signed in to Plex")
     _plex_signin = None
     if error:
@@ -885,8 +860,8 @@ def settings_password(request: Request, current: str = Form(...), username: str 
 
 
 def titles(**kw) -> list[dict]:
-    with lock:  # marked: matches that Sonarr took for a series, stored in the other mode, stay out of sight
-        return db.query_titles(conn, cfg.min_resolution, language=cfg.language, marked=cfg.standalone, **kw)
+    with lock:
+        return db.query_titles(conn, cfg.min_resolution, language=cfg.language, **kw)
 
 
 def current_tracker(request: Request) -> str:
@@ -896,11 +871,9 @@ def current_tracker(request: Request) -> str:
         return value if value in db.trackers(conn) else ""
 
 
-def new_episode_count(request: Request) -> int:
-    """Episodes on the Új részek page (same tracker filter), shown next to its menu label."""
-    if cfg.standalone:
-        return sum(len(t["new_eps"]) for t in followed_shows())
-    return sum(len(t["new_eps"]) for t in titles(kind=SERIES, statuses=IN_LIBRARY, tracker=current_tracker(request)))
+def new_episode_count() -> int:
+    """Episodes of the followed series that can be downloaded, shown next to Letöltésre vár in the menu."""
+    return sum(len(t["new_eps"]) for t in followed_shows())
 
 
 templates.env.globals["new_episode_count"] = new_episode_count  # rendered outside `lock`
@@ -917,10 +890,10 @@ def page(request: Request, template: str, ctx: dict):
 
 
 def awaited(kind: str | None = None) -> list[dict]:
-    """Letöltésre vár: what is requested or on the waiting list; in standalone mode also the followed series, until
+    """Letöltésre vár: what is requested or on the waiting list, and the followed series until
     they are over and something of them is there: what is still running has episodes to wait for."""
-    found = titles(kind=kind, statuses=("requested", "waiting"), any_release=cfg.standalone)
-    if cfg.standalone and kind != MOVIE:
+    found = titles(kind=kind, statuses=("requested", "waiting"), any_release=True)
+    if kind != MOVIE:
         today = date.today().isoformat()
         followed = [t for t in titles(kind=SERIES, statuses=("new", "have"), any_release=True, followed=True)
                     if t["status"] == "new" or not t["run"] or t["run"]["cls"] in ("on", "soon")]
@@ -938,17 +911,12 @@ def discover(request: Request):
              "nincs megfelelő kiadás")
     series = ("friss a trackereken", "Sorozatok", "/series", True, titles(kind=SERIES, statuses=VISIBLE, tracker=tr, limit=30),
               "nincs megfelelő kiadás")
-    if cfg.standalone:
-        news = [t for t in followed_shows() if t["new_eps"]]
-        rows = [("a követett sorozataidhoz", "Új részek", "/requests", False, news, None), films, series, ("balimedia", "Letöltésre vár", "/requests", False, waiting, None)]
-        return page(request, "discover.html", {"rows": rows, "page": "discover", "mine": my_media(request, None)})
-    new_eps = [t for t in titles(kind=SERIES, statuses=IN_LIBRARY, tracker=tr) if t["new_eps"]]
     rows = [
         # eyebrow, heading, link, tracker selector?, items, text when empty (None = hide the row)
-        ("a sorozataidhoz", "Új részek", "/episodes", True, new_eps[:30], None),
+        ("a követett sorozataidhoz", "Új részek", "/requests", False, [t for t in followed_shows() if t["new_eps"]], None),
         films,
         series,
-        ("radarr · sonarr", "Letöltésre vár", "/requests", False, waiting, None),
+        ("balimedia", "Letöltésre vár", "/requests", False, waiting, None),
     ]
     return page(request, "discover.html", {"rows": rows, "page": "discover", "mine": my_media(request, None)})
 
@@ -957,7 +925,7 @@ def discover(request: Request):
 def media_poster(player: str, item_id: str):
     """A movie's poster out of a player, whose address the browser may not reach."""
     source = next((p for p in players if p.name == player), None)
-    if not cfg.standalone or not source or not item_id.isalnum():
+    if not source or not item_id.isalnum():
         raise HTTPException(404)
     try:
         image, kind = source.poster(item_id)
@@ -966,44 +934,23 @@ def media_poster(player: str, item_id: str):
     return Response(image, media_type=kind, headers={"Cache-Control": "private, max-age=86400"})
 
 
-@app.get("/library/{kind}/{ext_id}", dependencies=[Depends(needs_arr)])
-def library_item(request: Request, kind: str, ext_id: int):
-    """A Saját média card whose title never showed up on the trackers: give it a title row, open its page."""
-    if kind not in libs:
-        raise HTTPException(404)
-    with lock:
-        row = conn.execute("SELECT id FROM titles WHERE kind = ? AND ext_id = ?", (kind, ext_id)).fetchone()
-    if row is None:
-        item = libs[kind].find(ext_id)
-        if not item:
-            raise HTTPException(404)
-        with lock:
-            tid = db.upsert_title(conn, kind, library.as_lookup(item), in_library=True)
-            conn.commit()
-        resync(tid)
-    else:
-        tid = row[0]
-    return RedirectResponse(f"/title/{tid}", status_code=303)
-
-
 def shown_releases(request: Request, t: dict, of=lambda r: True) -> dict:
     """The releases table of a movie's page: only the selected tracker's, and how many the others have."""
-    rows, tracker = [r for r in release_rows(t) if of(r)], current_tracker(request) if cfg.standalone else ""
+    rows, tracker = [r for r in release_rows(t) if of(r)], current_tracker(request)
     mine = [r for r in rows if not tracker or r["indexer"] == tracker]
     return {"releases": mine, "elsewhere": len(rows) - len(mine), "tracker": tracker}
 
 
 def own_disk(f: dict) -> dict:
-    """The "a lemezen" box of a movie we put in place, in the shape library.details gives."""
+    """The "a lemezen" box of a movie we put in place, in the shape media.version gives its files."""
     return {"path": f["path"], "added": f["at"][:10], "file": {
         "quality": f"{f['res']}p" if f["res"] else "?", "res": f["res"], "size": f["size"], "release": f["name"], "added": f["at"][:10]}}
 
 
 def wish(t) -> dict:
     """The least resolution and the language ('' = any) a title may be downloaded in: its own choice, else the settings."""
-    own = cfg.standalone
-    res = t["want_res"] if own and t["want_res"] is not None else cfg.min_resolution
-    lang = t["want_lang"] if own and t["want_lang"] is not None else cfg.language
+    res = t["want_res"] if t["want_res"] is not None else cfg.min_resolution
+    lang = t["want_lang"] if t["want_lang"] is not None else cfg.language
     return {"res": res, "lang": lang, "label": f"{res}p+ · {langs.label(lang).lower()}"}
 
 
@@ -1021,20 +968,19 @@ def release_rows(t: dict) -> list[dict]:
     """The stored releases of a title, ready for releases.html."""
     with lock:
         rels, records = db.releases_of(conn, t["id"]), db.import_records(conn, t["id"])
-    fits, own_movie = fits_of(t), cfg.standalone and t["kind"] == MOVIE
-    files = [f["path"] for f in (on_disk_item(t["ext_id"]) or {}).get("files", [])] if own_movie else []
+    fits, movie = fits_of(t), t["kind"] == MOVIE
+    files = [f["path"] for f in (on_disk_item(t["ext_id"]) or {}).get("files", [])] if movie else []
     for r in rels:
         r["fits"] = fits(r)
-        r["state"] = movies.state_of(r, t["status"], records, files) if own_movie else db.release_state(t, r)
-        r["pack"] = t["kind"] == MOVIE and movies.is_pack(r["name"])
+        r["state"] = movies.state_of(r, t["status"], records, files) if movie else "get"  # of a series: _show_season knows
+        r["pack"] = movie and movies.is_pack(r["name"])
         info = nfo.parse(r["nfo"]) if r["nfo"] else {}
         r["labels"], r["rate"] = (nfo.labels(info) if info else []), nfo.video_rate(info)
-    if cfg.standalone:  # what fits the filters first, then the sharpest, then the most shared
-        rels.sort(key=lambda r: (r["fits"], r["resolution"], r["peers"] or 0), reverse=True)
+    rels.sort(key=lambda r: (r["fits"], r["resolution"], r["peers"] or 0), reverse=True)  # what fits the filters first, then the sharpest, then the most shared
     return rels
 
 
-@app.get("/search", dependencies=[Depends(needs_own)], response_class=HTMLResponse)
+@app.get("/search", response_class=HTMLResponse)
 def search(request: Request, q: str = ""):
     """Any movie or series by name, from TMDB: also the ones that are not new on the trackers. ?kind= narrows it to one of
     the two, and is remembered like the tracker."""
@@ -1061,7 +1007,7 @@ def search(request: Request, q: str = ""):
     return resp
 
 
-@app.get("/movie/{tmdb_id}", dependencies=[Depends(needs_own)])
+@app.get("/movie/{tmdb_id}")
 def open_movie(tmdb_id: int):
     """A search result was clicked: give the movie a title row if it has none, open its page."""
     with lock:
@@ -1084,7 +1030,7 @@ def open_movie(tmdb_id: int):
     return RedirectResponse(f"/title/{tid}", status_code=303)
 
 
-@app.get("/show/{tmdb_id}", dependencies=[Depends(needs_own)])
+@app.get("/show/{tmdb_id}")
 def open_show(tmdb_id: int):
     """Like open_movie, for a series."""
     with lock:
@@ -1171,7 +1117,7 @@ def _own_show(title_id: int) -> dict:
     return found[0]
 
 
-@app.get("/titles/{title_id}/show", dependencies=[Depends(needs_own)], response_class=HTMLResponse)
+@app.get("/titles/{title_id}/show", response_class=HTMLResponse)
 def show_seasons(request: Request, title_id: int):
     """Lazy-loaded on a series' page: its seasons; each one loads when it is opened, the newest at once."""
     t = _own_show(title_id)
@@ -1188,7 +1134,7 @@ def show_seasons(request: Request, title_id: int):
     return templates.TemplateResponse(request, "show_seasons.html", {"t": t, "seasons": found, "first": first})
 
 
-@app.get("/titles/{title_id}/show/{season}", dependencies=[Depends(needs_own)], response_class=HTMLResponse)
+@app.get("/titles/{title_id}/show/{season}", response_class=HTMLResponse)
 def show_season(request: Request, title_id: int, season: str, fresh: int = 0):
     """One season: its episodes and releases. 'rest' = the releases whose name marks no season (old complete packs)."""
     t, n = _own_show(title_id), int(season) if season.isdigit() else None
@@ -1234,7 +1180,7 @@ def coming_of(title_id: int) -> set[str]:
         return {c for g in db.coming(conn, title_id) for c in g["codes"]}
 
 
-@app.post("/titles/{title_id}/show/{season}", dependencies=[Depends(needs_own)], response_class=HTMLResponse)
+@app.post("/titles/{title_id}/show/{season}", response_class=HTMLResponse)
 def get_season(request: Request, title_id: int, season: int, ep: int = Form(0)):
     """Letöltés: one episode, or (ep = 0) what is missing of the season."""
     t, tracker, message, problem = _own_show(title_id), current_tracker(request), "", ""
@@ -1261,14 +1207,14 @@ def get_season(request: Request, title_id: int, season: int, ep: int = Form(0)):
     return response
 
 
-@app.get("/titles/{title_id}/actions", dependencies=[Depends(needs_own)], response_class=HTMLResponse)
+@app.get("/titles/{title_id}/actions", response_class=HTMLResponse)
 def show_actions(request: Request, title_id: int):
     """The buttons and downloads at the top of a series' page, asked again while something downloads."""
     _own_show(title_id)
     return _render(request, title_id, "detail")
 
 
-@app.post("/titles/{title_id}/follow", dependencies=[Depends(needs_own)], response_class=HTMLResponse)
+@app.post("/titles/{title_id}/follow", response_class=HTMLResponse)
 def follow(request: Request, title_id: int, on: int = Form(1), auto: int | None = Form(None)):
     """Követés: nothing is downloaded now, only the episodes that air from today on. auto=0: not even those, only shown."""
     _own_show(title_id)
@@ -1335,17 +1281,18 @@ def send_show(t: dict, rel: dict, wanted=None) -> list[str]:
         raise qbit.QbitError("a tracker most nem találja ezt a kiadást")
     file = qbit.fetch_release(url)
     item, paths = qbit.contents(file)
-    videos = [p for p in paths if p.lower().endswith(shows.VIDEO) and not importer.is_sample(p)]
-    inside = {c for p in videos for c in shows.file_codes(p)} or {c for c in rel["episodes"].split(",") if len(c) > 3}
+    videos = [p for p in paths if p.lower().endswith(shows.VIDEO) and not importer.is_sample(p, t["title"])]
+    named = {c for p in videos for c in shows.file_codes(p)}
+    inside = named or {c for c in rel["episodes"].split(",") if len(c) > 3}
     everything = wanted is None or (videos and all(set(shows.file_codes(p)) & set(wanted) for p in videos))
     if everything:
         qbit_client.add(file, t["tmdb_id"], cfg.qbit_folder, SERIES)
         codes = inside
     else:
-        codes = inside & set(wanted)
-        if not codes or not videos:
+        codes = named & set(wanted)
+        if not codes:
             raise qbit.QbitError("a csomagban nem látszanak külön a részek, ezt kézzel kell letölteni")
-        qbit_client.add_part(file, t["tmdb_id"], cfg.qbit_folder, lambda path: set(shows.file_codes(path)) & codes and not importer.is_sample(path))
+        qbit_client.add_part(file, t["tmdb_id"], cfg.qbit_folder, lambda path: set(shows.file_codes(path)) & codes and not importer.is_sample(path, t["title"]))
     log.info("sent to the download client: %s (%s), %s", rel["name"], rel["indexer"], ",".join(sorted(codes)) if wanted is not None else "all")
     with lock:
         db.add_grab(conn, t["id"], item, rel, codes)
@@ -1386,7 +1333,7 @@ _sending = threading.Lock()  # the user and the waiting list must not send the s
 
 def check_waiting() -> int:
     """Look for the movies on the waiting list, and download what fits by now (unless the user only wants to know)."""
-    if not (cfg.configured and cfg.standalone and qbit_client and MOVIE in libs):
+    if not (cfg.configured and qbit_client and MOVIE in libs):
         return 0
     due, now = [], time.time()
     for t in titles(kind=MOVIE, statuses=("waiting",), any_release=True):
@@ -1436,7 +1383,7 @@ def due_episodes(t: dict) -> list[str]:
 
 def check_followed() -> int:
     """Fetch the new episodes of the followed series (or, where that is switched off, note what has appeared)."""
-    if not (cfg.configured and cfg.standalone and qbit_client and SERIES in libs):
+    if not (cfg.configured and qbit_client and SERIES in libs):
         return 0
     todo, now = [], time.time()
     for t in titles(kind=SERIES, statuses=VISIBLE, any_release=True, followed=True):
@@ -1514,7 +1461,7 @@ def found_count() -> int:
 templates.env.globals["found_count"] = found_count  # rendered outside `lock`
 
 
-@app.post("/titles/{title_id}/wait", dependencies=[Depends(needs_own)], response_class=HTMLResponse)
+@app.post("/titles/{title_id}/wait", response_class=HTMLResponse)
 def wait_auto(request: Request, title_id: int, auto: int = Form(...)):
     """Waiting list: download by itself, or only show that it has appeared."""
     with lock:
@@ -1524,7 +1471,7 @@ def wait_auto(request: Request, title_id: int, auto: int = Form(...)):
     return _render(request, title_id, "detail")
 
 
-@app.post("/titles/{title_id}/wish", dependencies=[Depends(needs_own)])
+@app.post("/titles/{title_id}/wish")
 def set_wish(title_id: int, res: str = Form("default"), lang: str = Form("default")):
     """The title's own quality and language; "default" = as on the settings page ("any" and not "": an empty
     form field counts as a missing one). The next poll searches with it."""
@@ -1540,7 +1487,7 @@ def set_wish(title_id: int, res: str = Form("default"), lang: str = Form("defaul
 
 
 def request_own(request: Request, t: dict, view: str):
-    """Kérés in standalone mode: search, then download the best release (of the selected tracker, if any).
+    """Kérés: search, then download the best release (of the selected tracker, if any).
     When there is none yet, the movie goes on the waiting list."""
     if not qbit_client:
         return _render(request, t["id"], view, error="Nincs beállítva a letöltő (Beállítások).")
@@ -1575,7 +1522,7 @@ def _removable(t: dict) -> dict:
         problem = str(e)
     if not qbit_client:
         problem = "nincs beállítva a letöltő"
-    files = remover.look(paths, items, cfg.movie_folder, cfg.qbit_folder)
+    files = remover.look(paths, items, cfg.movie_folder, cfg.qbit_folder, title=t["title"])
     known = {d["hash"] for f in files for d in f["downloads"] + f["kept"]}
     running = [i for i in items if (i["kind"], i["ours"]) == (MOVIE, t["ext_id"]) and i["hash"] not in known]
     return {"files": files, "running": running, "client_error": problem, "frees": sum(f["frees"] for f in files)}
@@ -1614,7 +1561,7 @@ def _show_removable(t: dict, codes: list[str]) -> dict:
     except qbit.QbitError as e:
         problem = str(e)
     mine = {p: held for p, held in sorted(paths.items(), key=lambda i: (min(i[1]), i[0])) if held & wanted}
-    files = remover.look([p for p, held in mine.items() if held <= wanted], items, cfg.show_folder, cfg.qbit_folder, together=True)
+    files = remover.look([p for p, held in mine.items() if held <= wanted], items, cfg.show_folder, cfg.qbit_folder, together=True, title=t["title"])
     files += [{"id": "", "path": p, "why": f"ez a fájl más részt is tartalmaz: {', '.join(sorted(held - wanted))}. Jelöld ki azt is", "downloads": [], "kept": []}
               for p, held in mine.items() if not held <= wanted]
     for f in files:
@@ -1627,7 +1574,7 @@ def _show_removable(t: dict, codes: list[str]) -> dict:
     for i in items:
         g = grabs.get(i["hash"])
         if g and i["hash"] not in known and (not codes or wanted & set(g["codes"])):
-            if set(g["codes"]) <= wanted and remover.only_this(i, cfg.qbit_folder):
+            if set(g["codes"]) <= wanted and remover.only_this(i, cfg.qbit_folder, t["title"]):
                 running.append(i)
             else:
                 staying[i["hash"]] = i
@@ -1695,7 +1642,7 @@ def _forget_episodes(t: dict, deleted: list[dict], gone: list[dict], whole: bool
     _after_deletion(bool(paths))
 
 
-@app.get("/titles/{title_id}/delete", dependencies=[Depends(needs_own)], response_class=HTMLResponse)
+@app.get("/titles/{title_id}/delete", response_class=HTMLResponse)
 def delete_dialog(request: Request, title_id: int, code: list[str] = Query([])):
     found = titles_any_res(title_id)
     if found and found[0]["kind"] == SERIES:
@@ -1705,7 +1652,7 @@ def delete_dialog(request: Request, title_id: int, code: list[str] = Query([])):
     return templates.TemplateResponse(request, "remove.html", {"t": t, **_removable(t), "picked": [], "short": remover.SHORT_DAYS})
 
 
-@app.post("/titles/{title_id}/delete", dependencies=[Depends(needs_own)], response_class=HTMLResponse)
+@app.post("/titles/{title_id}/delete", response_class=HTMLResponse)
 def delete_movie(request: Request, title_id: int, mode: str = Form(""), pick: list[str] = Form([]), code: list[str] = Form([]), seen: str = Form("")):
     """Törlés: list = only hidden, library = the files among the movies, all = the downloads with their files too. Only what was
     ticked, and only while it is still the same file. The client comes first: when it refuses, nothing has been deleted."""
@@ -1773,7 +1720,7 @@ def _after_deletion(files_too: bool) -> None:
             log.warning("%s was not told about the deletion: %s", p.label, type(e).__name__)
 
 
-@app.get("/titles/{title_id}/progress", dependencies=[Depends(needs_own)], response_class=HTMLResponse)
+@app.get("/titles/{title_id}/progress", response_class=HTMLResponse)
 def progress(request: Request, title_id: int):
     """The movie's download, refreshed by the page while it runs."""
     found = titles_any_res(title_id)
@@ -1784,7 +1731,7 @@ def progress(request: Request, title_id: int):
     return templates.TemplateResponse(request, "progress.html", {"t": found[0]})
 
 
-@app.post("/titles/{title_id}/import", dependencies=[Depends(needs_own)], response_class=HTMLResponse)
+@app.post("/titles/{title_id}/import", response_class=HTMLResponse)
 def import_again(request: Request, title_id: int):
     """Újra: forget why the import failed and try it now."""
     with lock:
@@ -1797,7 +1744,7 @@ def import_again(request: Request, title_id: int):
     return progress(request, title_id)
 
 
-@app.get("/titles/{title_id}/releases", dependencies=[Depends(needs_own)], response_class=HTMLResponse)
+@app.get("/titles/{title_id}/releases", response_class=HTMLResponse)
 def search_releases(request: Request, title_id: int, fresh: int = 0):
     """Lazy-loaded on a movie's page: search every watched tracker for it, then show all its releases."""
     found = titles_any_res(title_id)
@@ -1815,17 +1762,11 @@ def detail(request: Request, title_id: int):
     if not found:
         raise HTTPException(404)
     t = found[0]
-    if cfg.standalone and t["followed"] and t["tmdb_id"]:
+    if t["followed"] and t["tmdb_id"]:
         add_news(t)
-    table = shown_releases(request, t)
-    disk, sources = None, []
-    if t["status"] in IN_LIBRARY and not cfg.standalone:
-        try:
-            disk = library.details(libs[t["kind"]], t["ext_id"])
-        except Exception as e:
-            log.warning("library details failed for %s: %s", t["title"], e)
-        sources = next((i["trackers"] for i in _collection if (i["kind"], i["ext_id"]) == (t["kind"], t["ext_id"])), [])
-    if cfg.standalone and t["kind"] == MOVIE:
+    table, disk, sources = {}, None, []
+    if t["kind"] == MOVIE:
+        table = shown_releases(request, t)
         with lock:
             files = db.imports_of(conn, title_id)
         mine = on_disk_item(t["ext_id"])
@@ -1833,12 +1774,7 @@ def detail(request: Request, title_id: int):
                 else own_disk(files[0]) if files else None)
         with lock:
             sources = sorted({r[0] for r in conn.execute("SELECT indexer FROM releases WHERE title_id = ? AND sent = 1", (title_id,))}) if disk else []
-    arr_link = None
-    if disk and disk.get("slug"):
-        base, path = (cfg.radarr_url, "movie") if t["kind"] == MOVIE else (cfg.sonarr_url, "series")
-        arr_link = f"{browser_url(base, request.url.hostname)}/{path}/{disk['slug']}"
-    return page(request, "detail.html", {"t": t, **table, "page": t["kind"], "disk": disk,
-                                         "sources": sources, "arr_link": arr_link})
+    return page(request, "detail.html", {"t": t, **table, "page": t["kind"], "disk": disk, "sources": sources})
 
 
 @app.get("/nfo", response_class=HTMLResponse)
@@ -1889,21 +1825,6 @@ def _play_button(p, t, ids: dict, host: str | None) -> str:
             f'fill="currentColor"/></svg>Lejátszás a {p.inside}</a>')
 
 
-@app.post("/titles/{title_id}/search", dependencies=[Depends(needs_arr)], response_class=HTMLResponse)
-def search_upgrade(title_id: int):
-    """Jobb minőség keresése: Radarr searches the movie again and upgrades it if its profile allows."""
-    with lock:
-        t = db.get_title(conn, title_id)
-    if t is None or t["kind"] != MOVIE or not t["arr_id"]:
-        raise HTTPException(404)
-    try:
-        libs[MOVIE].post("/api/v3/command", {"name": "MoviesSearch", "movieIds": [t["arr_id"]]})
-    except Exception as e:
-        return f'<span class="err">{html.escape(str(e))[:160]}</span>'
-    log.info("upgrade search started for %s", t["title"])
-    return '<span class="tag requested">keresés elindítva</span>'
-
-
 def titles_any_res(title_id: int) -> list[dict]:
     with lock:
         return db.query_titles(conn, 0, title_id=title_id)
@@ -1915,27 +1836,25 @@ def media_page(request: Request, kind: str = ""):
     return page(request, "media.html", {"page": "media", "mine": my_media(request, None), "only": kind if kind in (MOVIE, SERIES) else ""})
 
 
+@app.get("/requests", response_class=HTMLResponse)
+def requests_page(request: Request):
+    news = [t for t in followed_shows() if t["new_eps"]]
+    with lock:
+        arrived = db.arrived(conn)
+    return page(request, "requests.html", {"page": "requests", "heading": "Letöltésre vár", "news": news, "arrived": arrived, "films": awaited(MOVIE),
+                                           "series": [t for t in awaited(SERIES) if t["id"] not in {n["id"] for n in news}]})
+
+
 @app.get("/{name}", response_class=HTMLResponse)
 def grid(request: Request, name: str):
     if name not in PAGES:
         raise HTTPException(404)
-    if name == "episodes" and cfg.standalone:  # part of Letöltésre vár there
-        return RedirectResponse("/requests", status_code=303)
-    heading, kind, statuses, filterable, only_new = PAGES[name]
+    heading, kind, statuses, filterable = PAGES[name]
     tr = current_tracker(request) if filterable else ""
-    items = titles(kind=kind, statuses=statuses, tracker=tr,
-                   any_release=cfg.standalone and name in ("requests", "hidden"))
-    if only_new:
-        items = [t for t in items if t["new_eps"]]
+    items = titles(kind=kind, statuses=statuses, tracker=tr, any_release=name == "hidden")
     # "összes →" on Felfedezés opens the full list only; the sidebar entry shows Saját média above it
     full_list = bool(request.query_params.get("osszes"))
     mine = my_media(request, kind) if name in ("movies", "series") and not full_list else None
-    if name == "requests" and cfg.standalone:
-        news = [t for t in followed_shows() if t["new_eps"]]
-        with lock:
-            arrived = db.arrived(conn)
-        return page(request, "requests.html", {"page": name, "heading": heading, "news": news, "arrived": arrived, "films": awaited(MOVIE),
-                                               "series": [t for t in awaited(SERIES) if t["id"] not in {n["id"] for n in news}]})
     return page(request, "grid.html", {"heading": heading, "filterable": filterable, "page": name,
                                        "titles": items, "mine": mine})
 
@@ -1944,72 +1863,28 @@ def _render(request: Request, title_id: int, view: str, error: str = ""):
     t = titles_any_res(title_id)
     if not t:
         raise HTTPException(404)
-    if cfg.standalone and t[0]["followed"] and t[0]["tmdb_id"]:
+    if t[0]["followed"] and t[0]["tmdb_id"]:
         add_news(t[0])
     tpl = "detail_actions.html" if view == "detail" else "card.html"
     return templates.TemplateResponse(
         request, tpl, {"t": t[0], "error": error, "tracker": current_tracker(request)})
 
 
-def _target(kind: str):
-    if kind == MOVIE:
-        return libs[MOVIE], cfg.radarr_profile, cfg.radarr_root, "all"
-    return libs[SERIES], cfg.sonarr_profile, cfg.sonarr_root, cfg.sonarr_monitor
-
-
 @app.post("/titles/{title_id}/request", response_class=HTMLResponse)
 def request_title(request: Request, title_id: int, view: str = "card"):
-    """Kérés. No tracker selected: add and let Radarr/Sonarr search everywhere.
-    Tracker selected: add without search, then grab the best approved release from that tracker."""
-    with lock:
-        t = db.get_title(conn, title_id)
-    if t is None:
-        raise HTTPException(404)
+    t = _own_movie(title_id)
     if t["status"] in ("requested", "have"):
         return _render(request, title_id, view)
-    if cfg.standalone:
-        if t["kind"] != MOVIE or MOVIE not in libs:
-            raise HTTPException(404)
-        return request_own(request, titles_any_res(title_id)[0], view)
-    if t["kind"] == SERIES:  # a series can be huge: only the seasons/episodes picked on its page download
-        return go(request, f"/title/{title_id}#seasons")
-    tracker = current_tracker(request)
-    lib, profile, root, monitor = _target(t["kind"])
-    note = ""
-    try:
-        if not tracker:
-            existing = lib.find(t["ext_id"])
-            if not existing:
-                lib.add(json.loads(t["lookup_json"]), profile, root, monitor)
-        else:
-            arr_id = grab.ensure_in_library(lib, t, profile, root, monitor)
-            picks = grab.best_from_tracker(lib, arr_id, tracker, set())
-            for r in picks:
-                lib.grab(r)
-            log.info("requested %s from %s: %s", t["title"], tracker, [r["title"] for r in picks])
-            if not picks:
-                note = f"Nincs elfogadható {tracker}-kiadás. Hozzáadva, a {'Radarr' if t['kind'] == MOVIE else 'Sonarr'} figyeli."
-    except Exception as e:
-        log.warning("request failed for %s: %s", t["title"], e)
-        return _render(request, title_id, view, error=f"Sikertelen kérés: {e}")
-    with lock:
-        db.set_status(conn, title_id, "requested")
-    resync(title_id)
-    return _render(request, title_id, view, error=note)
+    if MOVIE not in libs:
+        raise HTTPException(404)
+    return request_own(request, t, view)
 
 
-def resync(title_id: int) -> None:
-    """Refresh one title's library state right after we changed it in Radarr/Sonarr."""
-    try:
-        with lock:
-            library.sync(conn, libs, only_id=title_id)
-    except Exception as e:
-        log.warning("resync failed for %s: %s", title_id, e)
-
-
+@app.post("/titles/{title_id}/episodes", response_class=HTMLResponse)
 def get_news(request: Request, title_id: int):
-    """The same button in standalone mode."""
-    t, errors = add_news(_own_show(title_id)) if _own_show(title_id)["followed"] else {"new_eps": []}, []
+    """Új részek on the card of a followed series: get what can be downloaded of it."""
+    t, errors = _own_show(title_id), []
+    t = add_news(t) if t["followed"] else t
     try:
         for season in sorted({int(c[1:3]) for c in t["new_eps"]}):
             search_show(t, season)
@@ -2022,28 +1897,6 @@ def get_news(request: Request, title_id: int):
     return _render(request, title_id, "card", error=error and f"Sikertelen: {error}")
 
 
-@app.post("/titles/{title_id}/episodes", response_class=HTMLResponse)
-def grab_new_episodes(request: Request, title_id: int):
-    """Card button on series with new episodes: grab what covers them (selected tracker, or any)."""
-    if cfg.standalone:
-        return get_news(request, title_id)
-    found = titles(title_id=title_id, tracker=current_tracker(request))
-    if not found or not found[0]["new_eps"]:
-        return _render(request, title_id, "card")
-    t = found[0]
-    try:
-        picks = grab.new_episode_picks(libs[SERIES], t["arr_id"], current_tracker(request), t["new_eps"])
-        for r in picks:
-            libs[SERIES].grab(r)
-    except Exception as e:
-        log.warning("episode grab failed for %s: %s", t["title"], e)
-        return _render(request, title_id, "card", error=f"Sikertelen: {e}")
-    log.info("grabbed new episodes of %s: %s", t["title"], [r["title"] for r in picks])
-    resync(title_id)
-    note = "" if picks else "A Sonarr egyik kiadást sem fogadta el (profil/nyelv)."
-    return _render(request, title_id, "card", error=note)
-
-
 @app.post("/titles/{title_id}/grab", response_class=HTMLResponse)
 def grab_release(title_id: int, guid: str = Form(...), season: str = Form("")):
     """Letöltés gomb on the detail page: exactly this release."""
@@ -2052,137 +1905,21 @@ def grab_release(title_id: int, guid: str = Form(...), season: str = Form("")):
         rel = db.release(conn, guid)
     if t is None or rel is None or rel["title_id"] != title_id:
         raise HTTPException(404)
-    if cfg.standalone:
-        if t["kind"] not in libs:
-            raise HTTPException(404)
-        try:
-            if t["kind"] == SERIES:  # on the page of a season only that season of a bigger pack
-                with _sending:
-                    send_show(_own_show(title_id), dict(rel), shows.whole(int(season)) if season.isdigit() and "," in rel["episodes"] and "E" not in rel["episodes"] else None)
-            else:
-                send(titles_any_res(title_id)[0], dict(rel))
-        except qbit.QbitError as e:
-            return f'<span class="err">{html.escape(str(e))}</span>'
-        return HTMLResponse('<span class="tag requested">elküldve</span>', headers={"HX-Refresh": "true"})
-    lib, profile, root, monitor = _target(t["kind"])
-    try:
-        arr_id = grab.ensure_in_library(lib, t, profile, root, monitor)
-        grab.grab_exact(lib, arr_id, rel)
-    except Exception as e:
-        log.warning("grab failed for %s: %s", rel["name"], e)
-        return f'<span class="err">{html.escape(str(e))[:160]}</span>'
-    log.info("grabbed exact release %s", rel["name"])
-    if t["status"] != "have":
-        with lock:
-            db.set_status(conn, title_id, "requested")
-    resync(title_id)
-    return '<span class="tag requested">elküldve</span>'
-
-
-_season_cache: dict[int, tuple[float, list[dict]]] = {}  # title id -> (time, tracker search results)
-SEASON_CACHE_S = 600
-
-
-def season_releases(t: dict) -> list[dict]:
-    """Tracker releases of every season of a series; cached for 10 minutes (a full search takes ~20 s)."""
-    hit = _season_cache.get(t["id"])
-    if hit and time.monotonic() - hit[0] < SEASON_CACHE_S:
-        return with_nfo_res(hit[1])
-    with lock:
-        item = json.loads(db.get_title(conn, t["id"])["lookup_json"])
-    numbers = [s["seasonNumber"] for s in item.get("seasons", []) if s.get("seasonNumber")]
-    found = prowlarr.search_seasons(t["title"], numbers, cfg.indexer_ids)
-    _season_cache[t["id"]] = (time.monotonic(), found)
-    return with_nfo_res(found)
-
-
-def with_nfo_res(found: list[dict]) -> list[dict]:
-    """Season search results, each with the NFO's resolution (`nfo_res`) when we stored its NFO."""
-    with lock:
-        known = db.nfo_resolutions(conn, [r.get("guid") for r in found])
-    return [dict(r, nfo_res=known[r["guid"]]) if r.get("guid") in known else r for r in found]
-
-
-def _season_view(request: Request, t: dict, message: str = "", error: str = ""):
-    tracker = current_tracker(request)
-    lib = libs[SERIES]
-    found = season_releases(t)
-    library_eps = None
-    if t.get("arr_id"):
-        queue = lib.get("/api/v3/queue", pageSize=1000).get("records", [])
-        queued = {r.get("episodeId") for r in queue}
-        library_eps = [dict(e, queued=e["id"] in queued) for e in lib.episodes(t["arr_id"])]
-    view = seasons.availability(found, t, cfg.min_resolution, cfg.language, tracker, library_eps)
-    return templates.TemplateResponse(request, "seasons.html", {
-        "t": t, "seasons": view, "tracker": tracker, "message": message, "error": error})
-
-
-@app.get("/titles/{title_id}/seasons", dependencies=[Depends(needs_arr)], response_class=HTMLResponse)
-def season_view(request: Request, title_id: int):
-    """Lazy-loaded block on a series' detail page: every season/episode on offer."""
-    found = titles_any_res(title_id)
-    if not found or found[0]["kind"] != SERIES:
+    if t["kind"] not in libs:
         raise HTTPException(404)
     try:
-        return _season_view(request, found[0])
-    except Exception as e:
-        log.warning("season view failed for %s: %s", found[0]["title"], e)
-        return f'<div class="err">A trackerek keresése nem sikerült: {html.escape(str(e))[:160]}</div>'
-
-
-@app.post("/titles/{title_id}/seasons/grab", dependencies=[Depends(needs_arr)], response_class=HTMLResponse)
-async def season_grab(request: Request, title_id: int):
-    """Download the chosen whole seasons (season=N, or season_from=N|tracker for one tracker's pack)
-    and/or episodes (ep=S01E02)."""
-    form = await request.form()
-    chosen_seasons = {int(v) for v in form.getlist("season") if str(v).isdigit()}
-    chosen_eps = {str(v) for v in form.getlist("ep") if len(str(v)) == 6}
-    season_from = str(form.get("season_from", ""))
-    pinned: tuple[int, str] | None = None  # (season, tracker) the user picked for a whole season
-    if "|" in season_from and season_from.split("|", 1)[0].isdigit():
-        n, tr = season_from.split("|", 1)
-        pinned = (int(n), tr)
-    with lock:
-        t = db.get_title(conn, title_id)
-    if t is None or t["kind"] != SERIES:
-        raise HTTPException(404)
-    if not chosen_seasons and not chosen_eps and not pinned:
-        return _season_view(request, titles_any_res(title_id)[0], error="Nincs kijelölve semmi.")
-    tracker = current_tracker(request)
-    pinned_season = pinned[0] if pinned else None
-    other_seasons = chosen_seasons - {pinned_season}
-    other_eps = {c for c in chosen_eps if int(c[1:3]) != pinned_season}  # the pinned pack covers its own
-
-    found = season_releases(dict(t))
-
-    def fallback(tr: str):
-        return lambda code: seasons.candidates(found, dict(t), cfg.min_resolution, cfg.language, tr, code)
-
-    def run() -> list[dict]:
-        picks = []
-        if pinned:
-            picks += grab.request_selection(libs[SERIES], t, pinned[1], {pinned_season}, set(),
-                                            cfg.sonarr_profile, cfg.sonarr_root, fallback=fallback(pinned[1]))
-        if other_seasons or other_eps:
-            picks += grab.request_selection(libs[SERIES], t, tracker, other_seasons, other_eps,
-                                            cfg.sonarr_profile, cfg.sonarr_root, fallback=fallback(tracker))
-        return picks
-
-    try:
-        import anyio
-        picks = await anyio.to_thread.run_sync(run)
-    except Exception as e:
-        log.warning("season grab failed for %s: %s", t["title"], e)
-        return _season_view(request, titles_any_res(title_id)[0], error=f"Sikertelen: {e}")
-    log.info("season grab %s pinned=%s seasons=%s eps=%s -> %s", t["title"], pinned, sorted(other_seasons),
-             sorted(other_eps), [r["title"] for r in picks])
-    if t["status"] == "new":
-        with lock:
-            db.set_status(conn, title_id, "requested")
-    resync(title_id)
-    msg = (f"Elküldve a Sonarrnak: {len(picks)} kiadás." if picks else
-           "A Sonarr egyik kiadást sem fogadta el (profil/nyelv). A kijelölt részeket figyeli, később tölti.")
-    return _season_view(request, titles_any_res(title_id)[0], message=msg)
+        if t["kind"] == SERIES:  # on the page of a season only that season of a bigger pack
+            with _sending:
+                send_show(_own_show(title_id), dict(rel), shows.whole(int(season)) if season.isdigit() and "," in rel["episodes"] and "E" not in rel["episodes"] else None)
+        else:
+            with _sending:
+                with lock:  # a second click, while the first one was being sent
+                    again = db.release(conn, guid)["sent"] and db.get_title(conn, title_id)["status"] == "requested"
+                if not again:
+                    send(titles_any_res(title_id)[0], dict(rel))
+    except qbit.QbitError as e:
+        return f'<span class="err">{html.escape(str(e))}</span>'
+    return HTMLResponse('<span class="tag requested">elküldve</span>', headers={"HX-Refresh": "true"})
 
 
 @app.post("/titles/{title_id}/{status}", response_class=HTMLResponse)

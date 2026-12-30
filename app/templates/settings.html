@@ -7,15 +7,6 @@
 {% if error %}<div class="note bad">{{ error }}</div>{% endif %}
 
 <form class="settings" method="post" action="/settings" id="settings-form">
-  {% if s.mode != "own" %}
-  <section>
-    <div class="eyebrow">működés</div><h2>Áttérés az önálló működésre</h2>
-    <p class="hint">Ez a telepítés még a Radarr és a Sonarr segítségével dolgozik, a korábban mentett adataival. A balimedia már
-      nélkülük is keres, letölt és mappába rak. Ehhez a TMDB-kulcs és lent a qBittorrent adatai kellenek.</p>
-    <label class="mode"><input type="checkbox" name="mode" value="own"><span>Mentéskor térjen át az önálló működésre.</span></label>
-  </section>
-  {% endif %}
-
   <section>
     <div class="sec-head">
       <div><div class="eyebrow">1 · kapcsolat</div><h2>Prowlarr</h2></div>
@@ -74,7 +65,7 @@
           <details class="cats">
             <summary>kategóriák · film: {% for c in mine.movie or default_cats.movie %}{{ nm.get(c, c) }}{{ ", " if not loop.last }}{% endfor %} ·
               sorozat: {% for c in mine.series or default_cats.series %}{{ nm.get(c, c) }}{{ ", " if not loop.last }}{% endfor %}{{ " · " ~ lang_label if mine.native and lang }}</summary>
-            {% if standalone %}<p class="hint">Ezek a friss kiadások listáját szűkítik. Egy film vagy sorozat keresése mindig minden kategóriában keres.</p>{% endif %}
+            <p class="hint">Ezek a friss kiadások listáját szűkítik. Egy film vagy sorozat keresése mindig minden kategóriában keres.</p>
             {% for kind, label in (("movie", "Filmek"), ("series", "Sorozatok")) %}
             <fieldset><legend>{{ label }}</legend><div class="cat-grid">
               {% for cid, cname in co[kind] %}<label><input type="checkbox" name="cat_{{ i.id }}_{{ kind }}" value="{{ cid }}"
@@ -126,7 +117,7 @@
       </select></label>
       <label>Frissítés (perc)<input type="number" name="poll_minutes" min="5" max="1440" value="{{ s.poll_minutes }}"></label>
     </div>
-    {% if standalone %}<p class="hint">Ez az alap: így szűri a friss kiadásokat, és így tölt le. Egy film vagy sorozat lapján csak arra az egyre mást is választhatsz.</p>{% endif %}
+    <p class="hint">Ez az alap: így szűri a friss kiadásokat, és így tölt le. Egy film vagy sorozat lapján csak arra az egyre mást is választhatsz.</p>
     <p class="hint">A nyelvet a kiadás nevében lévő jelölésből ismeri fel (pl. HUN, GERMAN, iTA). Az angol kiadásokon
       általában nincs jelölés, ezért azokhoz a „bármely nyelv” kell.</p>
     <div class="three" style="margin-top:1.4rem">

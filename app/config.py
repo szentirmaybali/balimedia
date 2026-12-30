@@ -6,50 +6,34 @@ from dataclasses import asdict, dataclass, field, fields
 
 # key -> environment variable used to seed it on the first start
 ENV = {
-    "mode": "BALIMEDIA_MODE",
     "prowlarr_url": "PROWLARR_URL", "prowlarr_key": "PROWLARR_API_KEY",
-    "radarr_url": "RADARR_URL", "radarr_key": "RADARR_API_KEY",
-    "sonarr_url": "SONARR_URL", "sonarr_key": "SONARR_API_KEY",
     "indexer_ids": "INDEXER_IDS", "poll_minutes": "POLL_MINUTES",
-    "radarr_profile": "RADARR_QUALITY_PROFILE_ID", "radarr_root": "RADARR_ROOT",
-    "sonarr_profile": "SONARR_QUALITY_PROFILE_ID", "sonarr_root": "SONARR_ROOT",
-    "sonarr_monitor": "SONARR_MONITOR", "min_resolution": "MIN_RESOLUTION", "language": "LANGUAGE",
+    "min_resolution": "MIN_RESOLUTION", "language": "LANGUAGE",
     "tmdb_key": "TMDB_API_KEY",
     "qbit_url": "QBIT_URL", "qbit_user": "QBIT_USER", "qbit_password": "QBIT_PASSWORD", "qbit_folder": "QBIT_FOLDER", "movie_folder": "MOVIE_FOLDER", "show_folder": "SHOW_FOLDER",
     "jellyfin_url": "JELLYFIN_URL", "jellyfin_key": "JELLYFIN_API_KEY",
     "plex_url": "PLEX_URL", "plex_key": "PLEX_TOKEN",
 }
-ARR, OWN = "arr", "own"  # Settings.mode
-SECRETS = ("prowlarr_key", "radarr_key", "sonarr_key", "tmdb_key", "jellyfin_key", "plex_key", "qbit_password")
+SECRETS = ("prowlarr_key", "tmdb_key", "jellyfin_key", "plex_key", "qbit_password")
 
 
 @dataclass
 class Settings:
-    mode: str = OWN  # own = standalone; arr = Radarr/Sonarr do the work: only installs from before (see load)
     prowlarr_url: str = "http://localhost:9696"
     prowlarr_key: str = ""
-    radarr_url: str = "http://localhost:7878"
-    radarr_key: str = ""
-    sonarr_url: str = "http://localhost:8989"
-    sonarr_key: str = ""
     indexer_ids: tuple = ()
     tracker_short: dict = field(default_factory=dict)  # lowercase tracker name -> chip label
     categories: dict = field(default_factory=dict)  # indexer id (str) -> {"movie": [cat ids], "series": [cat ids]}
     nfo_urls: dict = field(default_factory=dict)  # lowercase tracker name -> NFO page with {id}, e.g. https://x/nfo.php?id={id}
     poll_minutes: int = 15
-    radarr_profile: int = 0
-    radarr_root: str = ""
-    sonarr_profile: int = 0
-    sonarr_root: str = ""
-    sonarr_monitor: str = "all"
     min_resolution: int = 1080
     language: str = "hu"  # code from langs.LANGS, "" = any language; also the language of the overviews
-    tmdb_key: str = ""  # optional: translated overviews from TMDB
-    jellyfin_url: str = "http://host.docker.internal:8096"  # players, both optional; standalone mode learns from them what is on disk
+    tmdb_key: str = ""  # recognizes every movie and series; also the translated overviews
+    jellyfin_url: str = "http://host.docker.internal:8096"  # players, both optional; they tell what is on the disk
     jellyfin_key: str = ""
     plex_url: str = "http://host.docker.internal:32400"
     plex_key: str = ""
-    qbit_url: str = "http://host.docker.internal:8080"  # standalone mode: the download client
+    qbit_url: str = "http://host.docker.internal:8080"  # the download client
     qbit_user: str = "admin"
     qbit_password: str = ""
     qbit_folder: str = "/data/downloads"  # as the download client sees it
@@ -57,16 +41,9 @@ class Settings:
     show_folder: str = "/data/media/tv"  # and finished episodes here
 
     @property
-    def standalone(self) -> bool:
-        return self.mode == OWN
-
-    @property
     def configured(self) -> bool:
-        """Enough to run: every app the mode needs has a key, trackers (and download targets) are chosen."""
-        if self.standalone:
-            return all((self.prowlarr_key, self.tmdb_key, self.indexer_ids))
-        return all((self.prowlarr_key, self.radarr_key, self.sonarr_key, self.indexer_ids,
-                    self.radarr_profile, self.radarr_root, self.sonarr_profile, self.sonarr_root))
+        """Enough to run; without a download client it only shows what came out."""
+        return all((self.prowlarr_key, self.tmdb_key, self.indexer_ids))
 
     def short(self, tracker: str) -> str:
         name = tracker.lower()
@@ -87,7 +64,7 @@ def category_options(indexer: dict) -> dict:
     return out
 
 
-INTS = {"poll_minutes", "radarr_profile", "sonarr_profile", "min_resolution"}
+INTS = {"poll_minutes", "min_resolution"}
 
 
 def coerce(name: str, value):
@@ -109,8 +86,6 @@ def load(conn) -> Settings:
     if not names & rows.keys():
         seed_from_env(conn)
         rows = dict(conn.execute("SELECT key, value FROM settings").fetchall())
-    if "mode" not in rows and any(json.loads(rows.get(k, '""')) for k in ("radarr_key", "sonarr_key")):
-        rows["mode"] = json.dumps(ARR)  # set up before the standalone mode: an update must not switch it over
     return Settings(**{k: coerce(k, json.loads(v)) for k, v in rows.items() if k in names})
 
 
@@ -118,17 +93,14 @@ def seed_from_env(conn) -> None:
     found = {key: os.environ[var] for key, var in ENV.items() if os.environ.get(var, "").strip()}
     if "language" not in found and os.environ.get("HUNGARIAN_ONLY", "").strip().lower() in ("0", "false", "no"):
         found["language"] = ""  # the old on/off switch, before languages were selectable
-    if found.keys() & {"radarr_key", "sonarr_key"}:
-        found.setdefault("mode", OWN)  # a new install with an old .env: not one from before (see load)
     save(conn, found)
 
 
 def save(conn, values: dict) -> None:
     names = {f.name for f in fields(Settings)}
-    for k, v in values.items():
-        if k in names:
-            v = coerce(k, v)
-            set_raw(conn, k, list(v) if isinstance(v, tuple) else v, commit=False)
+    good = {k: coerce(k, v) for k, v in values.items() if k in names}  # all of them first: a wrong one must not leave half of it saved
+    for k, v in good.items():
+        set_raw(conn, k, list(v) if isinstance(v, tuple) else v, commit=False)
     conn.commit()
 
 

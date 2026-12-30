@@ -1,4 +1,4 @@
-{# standalone mode: the quality and language this one title may be downloaded in #}
+{# the quality and language this one title may be downloaded in #}
     <form class="wish" hx-post="/titles/{{ t.id }}/wish" hx-trigger="change" hx-swap="none" autocomplete="off">
       <label>Nyelv<select name="lang">
         <option value="default">alap ({{ lang_label|lower }})</option>

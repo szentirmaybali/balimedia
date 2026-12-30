@@ -1,6 +1,6 @@
-"""Standalone mode: series are identified by TMDB itself, without Sonarr; the counterpart of movies.TmdbMovies.
+"""Series are identified by TMDB; the counterpart of movies.TmdbMovies.
 
-The rows keep Sonarr's key, the TVDB id, so both modes mean the same series by the same row. A series TMDB knows no
+The rows are keyed by the TVDB id, as in the first versions, so an old database keeps meaning the same series. A series TMDB knows no
 TVDB id for is keyed by its TMDB id as a negative number."""
 import logging
 import re
@@ -8,7 +8,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 
-from . import arr
+from . import arr, importer
 from .movies import _DISC, IMAGES, TmdbMovies, norm
 
 log = logging.getLogger("balimedia.shows")
@@ -29,7 +29,7 @@ def _year(show: dict) -> int:
 
 
 def as_lookup(d: dict) -> dict:
-    """TMDB series details -> the fields of a Sonarr lookup result that the app reads."""
+    """TMDB series details -> the fields the app reads, named as in a Sonarr lookup result (see movies.py)."""
     ids = d.get("external_ids") or {}
     images = [{"coverType": kind, "remoteUrl": f"{IMAGES}/{size}{d[key]}"}
               for kind, key, size in (("poster", "poster_path", "w500"), ("fanart", "backdrop_path", "w1280")) if d.get(key)]
@@ -203,7 +203,7 @@ def season_view(season: int, eps: list[dict], rels: list[dict], fits, have: dict
 
 
 _CROSS = re.compile(r"(?i)(?<![a-z0-9])(\d{1,2})x(\d{2,3})(?![0-9])")
-VIDEO = (".mkv", ".mp4", ".m4v", ".avi", ".mov", ".wmv", ".ts", ".mpg", ".mpeg")
+VIDEO = tuple(importer.VIDEO)  # for str.endswith
 
 
 def file_codes(path: str) -> list[str]:

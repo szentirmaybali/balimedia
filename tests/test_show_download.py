@@ -5,7 +5,7 @@ from urllib.parse import parse_qs
 import httpx
 import pytest
 
-from app import db, qbit, shows
+from app import db, importer, qbit, shows
 from app.arr import SERIES
 from tests.test_show_page import IMDB, app_with, rel
 
@@ -95,6 +95,10 @@ def test_file_codes():
         assert shows.file_codes(name) == want
     assert [shows.span(c) for c in (["S04E01"], ["S04E01", "S04E02"], ["S04E01", "S04E03"], ["S01E01", "S02E01"], [])] == \
         ["S04E01", "S04E01–E02", "S04 · 2 rész", "S01–S02 · 2 rész", "teljes kiadás"]
+
+
+def test_the_same_videos_as_the_import():
+    assert set(shows.VIDEO) == importer.VIDEO and "S01/a.s01e01.m2ts".endswith(shows.VIDEO)
 
 
 def test_plan():

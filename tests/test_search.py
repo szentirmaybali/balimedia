@@ -113,7 +113,7 @@ def test_search_pages(monkeypatch, tmp_path):
     from fastapi.testclient import TestClient
     c = TestClient(main.app, follow_redirects=False)
     c.post("/login", data={"username": "bali", "password": "jelszo-123", "password2": "jelszo-123"})
-    config.save(main.conn, {"mode": "own", "prowlarr_key": "k", "tmdb_key": "t", "indexer_ids": [1, 2]})
+    config.save(main.conn, {"prowlarr_key": "k", "tmdb_key": "t", "indexer_ids": [1, 2]})
     config.set_raw(main.conn, "known_indexers", {"1": "TrackerA", "2": "TrackerB"})
     main.reconfigure()
     main.libs[MOVIE] = tmdb_movies()
@@ -154,12 +154,6 @@ def test_search_pages(monkeypatch, tmp_path):
     c.get(f"/titles/{tid}/releases")  # all answered: from the database now
     assert m > n and len(asked) == m
     assert "Toy Story" not in c.get("/movies").text
-
-    config.save(main.conn, {"mode": "arr", "radarr_key": "r", "sonarr_key": "s", "radarr_profile": 1, "radarr_root": "/m",
-                            "sonarr_profile": 1, "sonarr_root": "/t"})
-    main.reconfigure()
-    for path in ("/search", "/movie/862", f"/titles/{tid}/releases"):
-        assert c.get(path).status_code == 404
 
 
 def test_a_mistyped_title_is_found():

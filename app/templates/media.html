@@ -14,6 +14,6 @@
   <div class="row-head" id="{{ id }}"><div><div class="eyebrow">{{ part|length }} cím</div><h2>{{ heading }}</h2></div></div>
   <div class="grid">{% for i in part %}{% include "lib_card.html" %}{% endfor %}</div>
   {% endfor %}
-  {% elif standalone and not players_on %}<div class="empty">ehhez egy lejátszó kell (Jellyfin vagy Plex), add meg a <a href="/settings#players">beállításokban</a></div>
+  {% elif not players_on %}<div class="empty">ehhez egy lejátszó kell (Jellyfin vagy Plex), add meg a <a href="/settings#players">beállításokban</a></div>
   {% else %}<div class="empty">még nincs semmi a lemezen</div>{% endif %}
 {% endblock %}

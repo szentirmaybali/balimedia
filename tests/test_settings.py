@@ -18,30 +18,20 @@ def test_languages_from_release_names():
 def test_settings_seed_from_env_then_db_wins(monkeypatch):
     monkeypatch.setenv("PROWLARR_API_KEY", "abc")
     monkeypatch.setenv("INDEXER_IDS", "1, 2")
-    monkeypatch.setenv("RADARR_QUALITY_PROFILE_ID", "7")
+    monkeypatch.setenv("MIN_RESOLUTION", "720")
     monkeypatch.setenv("HUNGARIAN_ONLY", "false")
     conn = db.connect(":memory:")
     s = config.load(conn)
-    assert (s.prowlarr_key, s.indexer_ids, s.radarr_profile, s.language) == ("abc", (1, 2), 7, "")
+    assert (s.prowlarr_key, s.indexer_ids, s.min_resolution, s.language) == ("abc", (1, 2), 720, "")
     config.save(conn, {"indexer_ids": [3], "language": "hu", "unknown": "x"})
     monkeypatch.setenv("PROWLARR_API_KEY", "changed")  # env no longer matters once settings exist
     s = config.load(conn)
     assert (s.prowlarr_key, s.indexer_ids, s.language) == ("abc", (3,), "hu")
-    assert not s.configured  # no Sonarr / Radarr key yet
+    assert not s.configured  # no TMDB key yet
 
 
-def test_an_old_env_on_a_new_install_is_standalone(monkeypatch):
-    for var in config.ENV.values():
-        monkeypatch.delenv(var, raising=False)
-    monkeypatch.setenv("RADARR_API_KEY", "r")
-    conn = db.connect(":memory:")
-    assert config.load(conn).standalone and config.load(conn).standalone
-
-
-def test_configured_and_short_labels():
-    s = config.Settings(mode="arr", prowlarr_key="a", radarr_key="b", sonarr_key="c", indexer_ids=(1,), radarr_profile=7,
-                        radarr_root="/m", sonarr_profile=7, sonarr_root="/t", tracker_short={"trackerb": "NC"})
-    assert s.configured
+def test_short_labels():
+    s = config.Settings(tracker_short={"trackerb": "NC"})
     assert (s.short("TrackerB"), s.short("TrackerA"), s.short("SomeTracker")) == ("NC", "tracke", "sometr")
 
 
@@ -57,20 +47,17 @@ def test_password_and_session():
 
 
 def test_detect_url_and_key(tmp_path):
-    def handler(req):
-        if req.url.host == "localhost" and req.url.port == 7878:
-            return httpx.Response(200, json={"status": "OK"}) if req.url.path == "/ping" else \
-                httpx.Response(200, text="<html><title>Radarr</title></html>")
-        if req.url.host == "host.docker.internal" and req.url.port == 8989:  # something else on Sonarr's port
-            return httpx.Response(200, text="<title>Other</title>")
-        raise httpx.ConnectError("refused")
-    client = httpx.Client(transport=httpx.MockTransport(handler))
-    assert detect.find_url("radarr", client) == "http://localhost:7878"
-    assert detect.find_url("sonarr", client) is None
-    (tmp_path / "radarr").mkdir()
-    (tmp_path / "radarr" / "config.xml").write_text("<Config><ApiKey>0123456789abcdef0123456789abcdef</ApiKey></Config>")
-    assert detect.find_key("radarr", dirs=[str(tmp_path)]) == "0123456789abcdef0123456789abcdef"
-    assert detect.find_key("sonarr", dirs=[str(tmp_path)]) is None
+    def finds(title):
+        def handler(req):
+            if req.url.host != "localhost" or req.url.port != 9696:
+                raise httpx.ConnectError("refused")
+            return httpx.Response(200, json={"status": "OK"}) if req.url.path == "/ping" else httpx.Response(200, text=f"<html><title>{title}</title></html>")
+        return detect.find_url(httpx.Client(transport=httpx.MockTransport(handler)))
+    assert finds("Prowlarr") == "http://localhost:9696" and finds("Other") is None  # something else on its port
+    assert detect.find_key(dirs=[str(tmp_path)]) is None
+    (tmp_path / "prowlarr").mkdir()
+    (tmp_path / "prowlarr" / "config.xml").write_text("<Config><ApiKey>0123456789abcdef0123456789abcdef</ApiKey></Config>")
+    assert detect.find_key(dirs=[str(tmp_path)]) == "0123456789abcdef0123456789abcdef"
 
 
 def test_detect_url_behind_a_login():
@@ -81,18 +68,17 @@ def test_detect_url_behind_a_login():
             return httpx.Response(302, headers={"location": "/login?returnUrl=%2F"})
         return httpx.Response(200, text="<title>Login - Prowlarr</title>" if req.url.path == "/login" else "")
     client = httpx.Client(transport=httpx.MockTransport(handler))
-    assert detect.find_url("prowlarr", client) == "http://localhost:9696"
-    assert detect.find_url("radarr", client) is None
+    assert detect.find_url(client) == "http://localhost:9696"
 
 
 @pytest.mark.parametrize("status,body,ok,text", [
-    (200, {"appName": "Radarr", "version": "6.0"}, True, "Radarr 6.0"),
-    (200, {"appName": "Sonarr", "version": "4.0"}, False, "nem Radarr"),
+    (200, {"appName": "Prowlarr", "version": "2.0"}, True, "Prowlarr 2.0"),
+    (200, {"appName": "Sonarr", "version": "4.0"}, False, "nem Prowlarr"),
     (401, {}, False, "rossz API-kulcs"),
 ])
 def test_detect_check(status, body, ok, text):
     client = httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(status, json=body)))
-    got_ok, msg = detect.check("radarr", "http://r:7878", "key", client)
+    got_ok, msg = detect.check("http://p:9696", "key", client)
     assert got_ok == ok and text in msg
 
 
@@ -120,16 +106,14 @@ def test_login_gate_and_settings_flow(monkeypatch, tmp_path):
     assert c.post("/login", data={"username": "masik", "password": "jelszo-123"}).status_code == 401
     assert c.post("/login", data={"username": "Bali", "password": "jelszo-123"}).status_code == 303
 
-    r = c.post("/settings", data={"prowlarr_url": "http://p:9696", "prowlarr_key": "k1", "radarr_url": "http://r:7878",
-                                  "sonarr_url": "http://s:8989", "language": "de", "poll_minutes": "1",
+    r = c.post("/settings", data={"prowlarr_url": "http://p:9696", "prowlarr_key": "k1", "language": "de", "poll_minutes": "1",
                                   "min_resolution": "720"})
     assert r.headers["location"] == "/settings?saved=1"
     assert (main.cfg.prowlarr_key, main.cfg.language, main.cfg.poll_minutes, main.cfg.min_resolution) == ("k1", "de", 5, 720)
-    c.post("/settings", data={"prowlarr_url": "http://p:9696", "prowlarr_key": "", "radarr_url": "http://r:7878",
-                              "sonarr_url": "http://s:8989"})
+    c.post("/settings", data={"prowlarr_url": "http://p:9696", "prowlarr_key": ""})
     assert main.cfg.prowlarr_key == "k1"  # empty key field keeps the saved key
     assert "k1" not in c.get("/settings").text  # saved keys never go back to the browser
-    c.post("/settings", data={"prowlarr_url": "http://p:9696", "radarr_url": "http://r:7878", "sonarr_url": "http://s:8989",
+    c.post("/settings", data={"prowlarr_url": "http://p:9696",
                               "indexers_shown": "1", "indexer": "1", "cat_1_series": ["100007", "100041"], "cat_1_movie": "2000",
                               "catlang_1": "1"})
     assert main.cfg.categories == {"1": {"series": [100007, 100041], "movie": [2000], "native": True}}
@@ -190,14 +174,53 @@ def test_menu_counts_new_episodes(monkeypatch, tmp_path):
     from fastapi.testclient import TestClient
     c = TestClient(main.app, follow_redirects=False)
     c.post("/login", data={"username": "bali", "password": "jelszo-123", "password2": "jelszo-123"})
-    config.save(main.conn, {"mode": "arr"})
-    main.reconfigure()
     assert 'class="count"' not in c.get("/settings").text  # nothing new: no brackets
+    monkeypatch.setattr(main, "followed_shows", lambda: [{"new_eps": ["S01E02", "S01E03"]}, {"new_eps": []}, {"new_eps": ["S02E01"]}])
+    assert '<span class="count" title="megjelent, letölthető">(03)</span>' in c.get("/settings").text
 
-    with main.lock:
-        tid = db.upsert_title(main.conn, "series", {"tvdbId": 1, "title": "Lawmen"}, in_library=True)
-        db.add_release(main.conn, {"guid": "g1", "indexer": "TrackerA", "title": "Lawmen.S01.1080p.WEB.HUN-X"}, tid)
-        db.add_release(main.conn, {"guid": "g2", "indexer": "TrackerB", "title": "Lawmen.S02E01.1080p.WEB.HUN-X"}, tid)
-        db.set_library_state(main.conn, tid, "have", arr_id=1, missing=["S01E02", "S01E03", "S02E01"])
-    assert '<span class="count">(03)</span>' in c.get("/settings").text
-    assert '<span class="count">(02)</span>' in c.get("/settings?tracker=TrackerA").text  # follows the tracker filter
+
+def _app(monkeypatch, tmp_path):
+    import importlib
+    from fastapi.testclient import TestClient
+    for var in config.ENV.values():
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "t.db"))
+    import app.main as main
+    main = importlib.reload(main)
+    c = TestClient(main.app, follow_redirects=False)
+    c.post("/login", data={"username": "bali", "password": "jelszo-123", "password2": "jelszo-123"})
+    return main, c
+
+
+def test_a_wrong_number_saves_nothing(monkeypatch, tmp_path):
+    main, c = _app(monkeypatch, tmp_path)
+    r = c.post("/settings", data={"poll_minutes": "abc", "min_resolution": "720"})
+    assert r.status_code == 200 and "egész szám" in r.text and main.cfg.min_resolution == 1080
+    with pytest.raises(ValueError):
+        config.save(main.conn, {"min_resolution": "720", "poll_minutes": "abc"})
+    main.conn.commit()
+    assert config.load(main.conn).min_resolution == 1080
+    assert c.post("/settings", data={"poll_minutes": "1"}).status_code == 303 and main.cfg.poll_minutes == 5
+
+
+def test_saving_waits_beside_the_other_requests(monkeypatch, tmp_path):
+    """The settings wait for the database in a thread of their own: the server goes on answering."""
+    import asyncio
+    import threading
+    main, _ = _app(monkeypatch, tmp_path)
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://x",
+                                     cookies={"balimedia_session": auth.make_token(main.session_secret)}) as c:
+            main.lock.acquire()
+            freed = threading.Timer(5, main.lock.release)  # only when the server is stuck
+            freed.start()
+            saving = asyncio.create_task(c.post("/settings", data={"min_resolution": "720"}))
+            await asyncio.sleep(.2)
+            css = await c.get("/static/app.css")
+            stuck = not main.lock.locked()
+            if not stuck:
+                freed.cancel()
+                main.lock.release()
+            return css.status_code, stuck, (await saving).status_code
+    assert asyncio.run(go()) == (200, False, 303) and main.cfg.min_resolution == 720

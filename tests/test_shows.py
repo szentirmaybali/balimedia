@@ -93,7 +93,7 @@ def test_ingest_leaves_sports_out():
     p = Prowlarr("http://p", "k", httpx.MockTransport(lambda req: httpx.Response(200, json=items)))
     conn = db.connect(":memory:")
     for _ in range(2):
-        stats = ingest.run(conn, p, {SERIES: shows.TmdbShows(client(), "hu")}, [1], language="hu", sync_library=False)
+        stats = ingest.run(conn, p, {SERIES: shows.TmdbShows(client(), "hu")}, [1], language="hu")
     assert (stats["skipped"], stats["new"]) == (1, 0)
     assert [t["title"] for t in db.query_titles(conn, 1080, language="hu")] == ["Tracker"]
     assert conn.execute("SELECT COUNT(*) FROM releases").fetchone()[0] == 2
@@ -108,7 +108,7 @@ def test_series_pages(monkeypatch, tmp_path):
     from fastapi.testclient import TestClient
     c = TestClient(main.app, follow_redirects=False)
     c.post("/login", data={"username": "bali", "password": "jelszo-123", "password2": "jelszo-123"})
-    config.save(main.conn, {"mode": "own", "prowlarr_key": "k", "tmdb_key": "t", "indexer_ids": [1], "qbit_password": "x"})
+    config.save(main.conn, {"prowlarr_key": "k", "tmdb_key": "t", "indexer_ids": [1], "qbit_password": "x"})
     main.reconfigure()
     assert list(main.libs) == [MOVIE, SERIES]
     tid = db.upsert_title(main.conn, SERIES, shows.as_lookup(BULLE), in_library=False)
@@ -121,6 +121,6 @@ def test_series_pages(monkeypatch, tmp_path):
     page = c.get(f"/title/{tid}").text
     assert "SAT.1" in page and "Évadok" in page and "/seasons" not in page
     assert "/grab" not in page and f"/titles/{tid}/show" in page  # downloading comes later
-    assert c.post(f"/titles/{tid}/request").status_code == 404 and c.get("/episodes").status_code == 303
+    assert c.post(f"/titles/{tid}/request").status_code == 404
     c.post(f"/titles/{tid}/hidden")
     assert "The Last Cop" not in c.get("/series").text and "The Last Cop" in c.get("/hidden").text

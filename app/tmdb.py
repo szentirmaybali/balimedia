@@ -1,4 +1,4 @@
-"""TMDB (api.themoviedb.org/3): overviews in the chosen language (Radarr/Sonarr hand out English text only), and
+"""TMDB (api.themoviedb.org/3): overviews in the chosen language, and
 whether a series goes on (fill_status). TMDB answers an empty overview when the title has no translation in that
 language; we keep that as '' (= none, show the English one) so it is not asked again until the language changes."""
 import json
@@ -89,7 +89,7 @@ STATUS_BATCH = 40  # per poll, so the first round over a big library is spread o
 
 
 def fill_status(conn, lock, client: Tmdb, now: float | None = None) -> int:
-    """Ask TMDB whether each series goes on (its tmdbId is in the Sonarr lookup object). Network calls run
+    """Ask TMDB whether each series goes on (its tmdbId is in the lookup object). Network calls run
     outside the lock; stops at the first failure, the rest is tried on the next poll."""
     now = time.time() if now is None else now
     with lock:
@@ -106,11 +106,8 @@ def fill_status(conn, lock, client: Tmdb, now: float | None = None) -> int:
         try:
             info = client.series_status(tmdb_id)
         except httpx.HTTPError as e:
-            if isinstance(e, httpx.HTTPStatusError) and e.response.status_code == 404:
-                info = {"status": None, "next": None, "last": None}  # unknown to TMDB: Sonarr's shows, asked again in a week
-            else:
-                log.warning("tmdb status failed (%s): %s", tmdb_id, why(e))
-                break
+            log.warning("tmdb status failed (%s): %s", tmdb_id, why(e))
+            break
         with lock:
             conn.execute("UPDATE titles SET tv_status = ?, tv_next = ?, tv_last = ?, tv_checked = ? WHERE id = ?",
                          (info["status"] or None, info["next"], info["last"], now, tid))

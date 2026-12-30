@@ -1,4 +1,4 @@
-"""Release languages, judged from the tag in the release name (HUN, GERMAN, iTA …), like Radarr/Sonarr do.
+"""Release languages, judged from the tag in the release name (HUN, GERMAN, iTA …).
 English releases usually carry no tag at all, so English is not a choice: "any language" covers it."""
 import re
 

@@ -1,4 +1,4 @@
-"""Standalone mode: a finished download gets its place among the movies, by hardlink (the same file under a second name):
+"""A finished download gets its place among the movies, by hardlink (the same file under a second name):
 no extra space, and the original stays where the download client shares it. Nothing is ever moved, overwritten or
 deleted here. When it is not clear which file is the movie, it stops with a reason instead of guessing.
 
@@ -37,20 +37,26 @@ def _files(content: str) -> list[str]:
     return out
 
 
-def _extra(path: str, content: str) -> bool:
+def _without(title: str, stem: str) -> str:
+    """The file's name without the title in it: 'Trailer.Park.Boys.S01E01' is an episode, not a trailer."""
+    words = re.findall(r"[^\W_]+", re.sub(r"\s*\(\d{4}\)$", "", title))
+    return re.sub(rf"(?i)(?<![^\W_]){r'[\W_]+'.join(words)}(?![^\W_])", " ", stem, count=1) if words else stem
+
+
+def _extra(path: str, content: str, title: str = "") -> bool:
     """A sample, trailer or bonus, judged by the file's name and its folder inside the download."""
     if path == content:
         return False
     *folders, name = os.path.relpath(path, content).split(os.sep)
-    return bool(_SAMPLE.search(os.path.splitext(name)[0])) or any(d.lower() in _EXTRAS for d in folders)
+    return bool(_SAMPLE.search(_without(title, os.path.splitext(name)[0]))) or any(d.lower() in _EXTRAS for d in folders)
 
 
-def is_sample(path: str) -> bool:
-    """The same for a path inside a release that is not downloaded yet."""
-    return _extra(os.path.join(os.sep, path), os.sep)
+def is_sample(path: str, title: str = "") -> bool:
+    """The same for a path inside a release that is not downloaded yet. title: of the movie or series it belongs to."""
+    return _extra(os.path.join(os.sep, path), os.sep, title)
 
 
-def pick(content: str) -> tuple[str, list[str]]:
+def pick(content: str, title: str = "") -> tuple[str, list[str]]:
     """The movie file of a download and its subtitles."""
     if not os.path.exists(content):
         raise ImportProblem(f"a balimedia nem látja a letöltött fájlt itt: {content}")
@@ -59,14 +65,14 @@ def pick(content: str) -> tuple[str, list[str]]:
             any(f.lower().endswith(".iso") for f in files):
         raise ImportProblem("teljes lemezmásolat, ezt kézzel kell elrendezni")
     videos = [f for f in files if os.path.splitext(f)[1].lower() in VIDEO]
-    videos = [f for f in videos if not _extra(f, content)] or videos  # or: the movie's own title is like that
+    videos = [f for f in videos if not _extra(f, content, title)] or videos  # or: its title in another language is like that
     videos.sort(key=os.path.getsize, reverse=True)
     if not videos:
         raise ImportProblem("tömörített kiadás, ezt kézzel kell kicsomagolni" if any(ARCHIVE.search(f) for f in files)
                             else "nincs benne videófájl")
     if len(videos) > 1 and os.path.getsize(videos[1]) > os.path.getsize(videos[0]) * 0.3:
         raise ImportProblem("több film vagy több részre vágott film van benne, ezt kézzel kell elrendezni")
-    return videos[0], [f for f in files if os.path.splitext(f)[1].lower() in SUBS and not _extra(f, content)]
+    return videos[0], [f for f in files if os.path.splitext(f)[1].lower() in SUBS and not _extra(f, content, title)]
 
 
 def sub_suffix(path: str) -> str:
@@ -100,7 +106,7 @@ def place(content: str, folder: str, title: str, year: int | None, resolution: i
     """Put a finished download among the movies: <folder>/Title (Year)/Title (Year) - 1080p.mkv. Returns that path."""
     if not os.path.isdir(folder):
         raise ImportProblem(f"a balimedia nem látja a filmek mappáját: {folder}")
-    video, subs = pick(content)
+    video, subs = pick(content, title)
     name = safe_name(title)
     if not name:
         raise ImportProblem("a film címéből nem lehet mappanevet csinálni")
@@ -140,20 +146,20 @@ def show_folder(folder: str) -> str:
     return folder
 
 
-def episodes(files: list[str], codes_of, alone: list[str]) -> list[tuple[list[str], str, list[str]]]:
+def episodes(files: list[str], codes_of, alone: list[str], title: str = "") -> list[tuple[list[str], str, list[str]]]:
     """The episodes among the finished files -> [(its codes, video, subtitles)]. `alone` = the codes of a release that is a
     single episode: then its one video needs no code of its own."""
     videos, subs = {}, {}
     for f in files:
         ext = os.path.splitext(f)[1].lower()
         codes = tuple(codes_of(f))
-        if ext in VIDEO and not is_sample(f):
+        if ext in VIDEO and not is_sample(f, title):
             if codes and (codes not in videos or os.path.getsize(f) > os.path.getsize(videos[codes])):
                 videos[codes] = f
         elif ext in SUBS and codes:
             subs.setdefault(codes, []).append(f)
     if not videos and alone:
-        found = [f for f in files if os.path.splitext(f)[1].lower() in VIDEO and not is_sample(f)]
+        found = [f for f in files if os.path.splitext(f)[1].lower() in VIDEO and not is_sample(f, title)]
         if len(found) == 1:
             videos = {tuple(alone): found[0]}
             subs = {tuple(alone): [f for f in files if os.path.splitext(f)[1].lower() in SUBS]}

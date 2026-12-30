@@ -1,7 +1,7 @@
-"""Standalone mode: movies are identified by TMDB itself, without Radarr.
+"""Movies are identified by TMDB.
 
-TmdbMovies answers the two questions ingest.match asks (`parse_title`, `lookup`), and hands back an object shaped like
-Radarr's lookup result, so the rest of the app (titles.lookup_json, db._enrich) reads both modes the same way."""
+TmdbMovies answers the two questions ingest.match asks (`parse_title`, `lookup`), and hands back an object shaped like a
+Radarr lookup result: earlier versions stored those (titles.lookup_json, read by db._enrich)."""
 import logging
 import math
 import re
@@ -73,7 +73,7 @@ def norm(title: str | None) -> str:
 
 
 def state_of(r: dict, status: str, imports: list[dict], files) -> str:
-    """Standalone mode, for a movie's table: is exactly this release there ('have'), on its way ('queued'), or neither ('get')?
+    """For a movie's table: is exactly this release there ('have'), on its way ('queued'), or neither ('get')?
     One we sent is known by itself (the same release of another tracker is not it); a file that was there before, by its name."""
     if r["sent"]:
         mine = [i for i in imports if r["name"].startswith(i["name"])]
@@ -97,7 +97,7 @@ def _year(movie: dict) -> int | None:
 
 
 def as_lookup(d: dict) -> dict:
-    """TMDB movie details -> the fields of a Radarr lookup result that the app reads."""
+    """TMDB movie details -> the fields the app reads, named as in a Radarr lookup result (see the top)."""
     images = [{"coverType": kind, "remoteUrl": f"{IMAGES}/{size}{d[key]}"}
               for kind, key, size in (("poster", "poster_path", "w500"), ("fanart", "backdrop_path", "w1280")) if d.get(key)]
     return {
@@ -165,6 +165,9 @@ class TmdbMovies:
         self.client = client
         # the release name may use the translated or the English title
         self.languages = [language, "en"] if language else ["en"]
+
+    def wants(self, release_name: str) -> bool:
+        return True
 
     def parse_title(self, release_name: str) -> str | None:
         found = name_and_year(release_name)

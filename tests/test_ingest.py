@@ -1,7 +1,7 @@
 import httpx
 
 from app import db, ingest
-from app.arr import MOVIE, SERIES, Library, Prowlarr, imdb_of, kind_of, resolution_of
+from app.arr import MOVIE, SERIES, Prowlarr, ep_codes, imdb_of, kind_of, resolution_of
 
 RELEASES = {
     1: [
@@ -21,38 +21,34 @@ MOVIE_HIT = {"title": "Straw Dogs", "year": 2011, "tmdbId": 64639, "imdbId": "tt
 SERIES_HIT = {"title": "Lawmen: Bass Reeves", "year": 2023, "tvdbId": 416503, "imdbId": "tt15399640"}
 
 
-def make_clients(library_movies=(), calls=None, library_series=(), episodes=(), queue=()):
+class Lookup:
+    """Stands in for movies.TmdbMovies / shows.TmdbShows: knows the titles in `hits`."""
+    def __init__(self, hits, calls):
+        self.hits, self.calls = hits, calls
+
+    def wants(self, name):
+        return True
+
+    def parse_title(self, name):
+        return "Futball"
+
+    def lookup(self, term):
+        return self.get(term)
+
+    def get(self, term):
+        self.calls.append(("GET", "/lookup", term))
+        return self.hits.get(term, [])
+
+
+def make_clients(calls=None):
     calls = calls if calls is not None else []
 
     def handler(req: httpx.Request):
         calls.append((req.method, req.url.path, dict(req.url.params)))
-        p, q = req.url.path, req.url.params
-        if p == "/api/v1/search":
-            return httpx.Response(200, json=RELEASES.get(int(q["indexerIds"]), []))
-        if p == "/api/v3/movie/lookup":
-            return httpx.Response(200, json=[MOVIE_HIT] if q["term"] == "imdb:tt0999913" else [])
-        if p == "/api/v3/series/lookup":
-            return httpx.Response(200, json=[SERIES_HIT] if q["term"] == "imdb:tt15399640" else [])
-        if p == "/api/v3/parse":
-            return httpx.Response(200, json={"parsedEpisodeInfo": {"seriesTitle": "Futball"}})
-        if p == "/api/v3/movie":
-            return httpx.Response(200, json=[
-                {"id": 100 + n, "tmdbId": i, "hasFile": has, "movieFile": {"quality": {"quality": {"resolution": 1080}}}}
-                for n, (i, has) in enumerate((x if isinstance(x, tuple) else (x, True)) for x in library_movies)])
-        if p == "/api/v3/series":
-            return httpx.Response(200, json=[{"id": 200, "tvdbId": i, "statistics": {"episodeFileCount": 1}}
-                                             for i in library_series])
-        if p == "/api/v3/queue":
-            return httpx.Response(200, json={"records": [{"episodeId": e} for e in queue]})
-        if p == "/api/v3/episode":
-            return httpx.Response(200, json=list(episodes))
-        return httpx.Response(404)
+        return httpx.Response(200, json=RELEASES.get(int(req.url.params["indexerIds"]), []))
 
-    t = httpx.MockTransport(handler)
-    return Prowlarr("http://p", "k", t), {
-        MOVIE: Library(MOVIE, "http://r", "k", t),
-        SERIES: Library(SERIES, "http://s", "k", t),
-    }
+    return Prowlarr("http://p", "k", httpx.MockTransport(handler)), {
+        MOVIE: Lookup({"imdb:tt0999913": [MOVIE_HIT]}, calls), SERIES: Lookup({"imdb:tt15399640": [SERIES_HIT]}, calls)}
 
 
 def test_helpers():
@@ -87,31 +83,6 @@ def test_second_poll_adds_nothing_and_skips_lookups():
     assert not [c for c in calls if c[1].endswith("/lookup")]
 
 
-def test_library_sync_marks_have():  # in Radarr with a file
-    conn = db.connect(":memory:")
-    prowlarr, libs = make_clients(library_movies=[64639])
-    ingest.run(conn, prowlarr, libs, [1])
-    movie = db.query_titles(conn, 0, kind=MOVIE)[0]
-    assert movie["status"] == "have"
-
-
-def test_add_builds_radarr_and_sonarr_bodies():
-    bodies = []
-
-    def handler(req):
-        import json
-        bodies.append((req.url.path, json.loads(req.content)))
-        return httpx.Response(201, json={})
-
-    t = httpx.MockTransport(handler)
-    Library(MOVIE, "http://r", "k", t).add(MOVIE_HIT, 4, "/movies")
-    Library(SERIES, "http://s", "k", t).add(SERIES_HIT, 4, "/tv", "firstSeason")
-    (mp, mb), (sp, sb) = bodies
-    assert mp == "/api/v3/movie" and mb["addOptions"] == {"searchForMovie": True}
-    assert mb["rootFolderPath"] == "/movies" and mb["qualityProfileId"] == 4
-    assert sp == "/api/v3/series" and sb["addOptions"]["monitor"] == "firstSeason"
-
-
 def test_resolution_of():
     assert resolution_of("Movie.2026.2160p.WEB.h265-X") == 2160
     assert resolution_of("Show.S01.4K.HDR-X") == 2160
@@ -131,16 +102,6 @@ def test_min_resolution_filters_titles():
     assert db.query_titles(conn, 2160) == []
 
 
-def test_is_hungarian():
-    from app.arr import is_hungarian
-    assert is_hungarian("Straw.Dogs.2011.1080p.BluRay.DDP5.1.x264.HuN-TRiNiTY")
-    assert is_hungarian("Eureka.S01-S05.COMPLETE.HUN.720p.BluRay.x264-TOXI")
-    assert is_hungarian("Movie.2026.Hungarian.1080p")
-    assert not is_hungarian("Timberlake.S01E03.720p.ATVP.WEB-DL.DD+5.1.Atmos.H.264-playWEB")
-    assert not is_hungarian("Hunters.S01.1080p-X")
-    assert not is_hungarian("Crappy.Birthday.to.You.2026.DV.2160p.WEB.h265-EDITH")
-
-
 def test_language_filter():
     conn = db.connect(":memory:")
     prowlarr, libs = make_clients()
@@ -152,47 +113,6 @@ def test_language_filter():
     assert [t["title"] for t in db.query_titles(conn, 0, language="de")] == ["Straw Dogs"]
     assert db.query_titles(conn, 0, language="fr") == []
     assert db.query_titles(conn, 1080, language="hu") == []  # its HUN release is only 720p
-
-
-def ep(id_, season, number, has_file, monitored=True):
-    return {"id": id_, "seasonNumber": season, "episodeNumber": number, "hasFile": has_file, "monitored": monitored}
-
-
-def test_library_sync_movie_states():
-    conn = db.connect(":memory:")
-    prowlarr, libs = make_clients(library_movies=[(64639, False)])
-    ingest.run(conn, prowlarr, libs, [1])
-    movie = db.query_titles(conn, 0, kind=MOVIE)[0]
-    assert movie["status"] == "requested" and movie["arr_id"] == 100  # in Radarr, no file yet
-    # removed from Radarr later -> back to new
-    _, libs2 = make_clients()
-    from app import library
-    library.sync(conn, libs2)
-    assert db.query_titles(conn, 0, kind=MOVIE)[0]["status"] == "new"
-
-
-def test_new_episodes_from_tracker_release():
-    # Lawmen (tvdb 416503) is in Sonarr; S01E01 on disk, S01E02 missing, S01E03 downloading, S01E04 unmonitored
-    conn = db.connect(":memory:")
-    episodes = [ep(1, 1, 1, True), ep(2, 1, 2, False), ep(3, 1, 3, False), ep(4, 1, 4, False, monitored=False)]
-    prowlarr, libs = make_clients(library_series=[416503], episodes=episodes, queue=[3])
-    ingest.run(conn, prowlarr, libs, [1])
-    t = db.query_titles(conn, 0, kind=SERIES)[0]
-    assert t["status"] == "have" and t["missing"] == ["S01E02"] and t["queued"] == ["S01E03"]
-    assert t["new_eps"] == ["S01E02"]  # the fixture release is the S01 pack, which covers it
-    rel = db.releases_of(conn, t["id"])[0]
-    assert rel["episodes"] == "S01" and db.release_state(t, rel) == "get"
-
-
-def test_release_state():
-    have_movie = {"kind": "movie", "status": "have", "arr_id": 1, "file_res": 1080}
-    assert db.release_state(have_movie, {"resolution": 1080}) == "have"
-    assert db.release_state(have_movie, {"resolution": 2160}) == "get"
-    series = {"kind": "series", "status": "have", "arr_id": 1, "missing": ["S04E05"], "queued": ["S04E06"]}
-    assert db.release_state(series, {"episodes": "S04E05"}) == "get"
-    assert db.release_state(series, {"episodes": "S04E06"}) == "queued"
-    assert db.release_state(series, {"episodes": "S04E01"}) == "have"
-    assert db.release_state({"kind": "series", "status": "new"}, {"episodes": "S01"}) == "get"
 
 
 def test_latest_asks_movies_and_series_separately_with_chosen_categories():
@@ -216,14 +136,8 @@ def test_marked_categories_count_as_our_language():
     feed = [{"guid": "hu1", "indexer": "TrackerB", "title": "Capone 1080p REMUX", "imdbId": 0,
              "categories": [{"id": 2040}, {"id": 165288}]}]
 
-    def handler(req):
-        if req.url.path == "/api/v1/search":
-            return httpx.Response(200, json=feed)
-        return httpx.Response(200, json={} if req.url.path.endswith("/parse") else [])
-
-    p = Prowlarr("http://p", "k", httpx.MockTransport(handler))
-    libs = {MOVIE: Library(MOVIE, "http://r", "k", httpx.MockTransport(handler)),
-            SERIES: Library(SERIES, "http://s", "k", httpx.MockTransport(handler))}
+    p = Prowlarr("http://p", "k", httpx.MockTransport(lambda req: httpx.Response(200, json=feed)))
+    libs = {MOVIE: Lookup({}, []), SERIES: Lookup({}, [])}
     chosen = {"1": {"movie": [165288]}}
     ingest.run(conn, p, libs, [1], chosen, "hu")
     assert db.release(conn, "hu1")["langs"] == ",,"  # not marked: the name decides
@@ -231,3 +145,49 @@ def test_marked_categories_count_as_our_language():
     ingest.run(conn, p, libs, [1], chosen, "hu")  # already stored: fixed on the next poll
     assert db.release(conn, "hu1")["langs"] == ",hu,"
     assert ingest.native_lang(feed[0], {"movie": [100037], "native": True}, "hu") is None  # other category
+
+
+def test_nobody_waits_for_the_trackers():
+    """The lock of the database is free while Prowlarr or a lookup is being waited for."""
+    import threading
+    lock, held = threading.Lock(), []
+    prowlarr, libs = make_clients()
+    for client in (prowlarr, *libs.values()):
+        client.get = lambda *a, real=client.get, **kw: held.append(lock.locked()) or real(*a, **kw)
+    stats = ingest.run(db.connect(":memory:"), prowlarr, libs, [1, 2], lock=lock)
+    assert stats["new"] == 4 and len(held) > 4 and not any(held) and not lock.locked()
+
+
+def test_a_release_a_search_has_stored_meanwhile_gets_on_the_list():
+    conn = db.connect(":memory:")
+    prowlarr, libs = make_clients()
+    real, straw = libs[MOVIE].lookup, RELEASES[1][0]
+
+    def lookup(term):  # the user opens the movie's page during the poll
+        found = real(term)
+        if not db.has_release(conn, "g1"):
+            db.add_found(conn, straw, db.upsert_title(conn, MOVIE, MOVIE_HIT, False))
+        return found
+    libs[MOVIE].lookup = lookup
+    ingest.run(conn, prowlarr, libs, [1])
+    assert conn.execute("SELECT feed FROM releases WHERE guid = 'g1'").fetchone()[0] == 1
+
+
+def test_tracker_filter():
+    conn = db.connect(":memory:")
+    prowlarr, libs = make_clients()
+    ingest.run(conn, prowlarr, libs, [1])
+    assert db.trackers(conn) == ["TrackerB"]
+    assert len(db.query_titles(conn, 0, tracker="TrackerB")) == 2
+    assert db.query_titles(conn, 0, tracker="TrackerA") == []
+
+
+def test_ep_codes():
+    assert ep_codes("Yellowjackets.S04E05.1080p") == ["S04E05"]
+    assert ep_codes("Show.S01E01-E03.1080p") == ["S01E01", "S01E02", "S01E03"]
+    assert ep_codes("Lawmen.S01.1080p") == ["S01"]
+    assert ep_codes("Eureka.S01-S03.COMPLETE") == ["S01", "S02", "S03"]
+    assert ep_codes("Movie.2026.1080p") == []
+    for name in ("Show.S01E01-1080p.WEB-X", "Show.S01E01-720p", "Show.S01E01-10bit.1080p", "Show.S01E01.1080p", "Show.S01E01-X264"):
+        assert ep_codes(name) == ["S01E01"]
+    assert ep_codes("Show.S01E01-03.1080p") == ep_codes("Show.S01E01E02E03-X") == ep_codes("Show.S01E01-E02-E03") == ["S01E01", "S01E02", "S01E03"]

@@ -18,7 +18,6 @@
   "search": '<circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m20 20-4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
   "movies": '<rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4" stroke="currentColor" stroke-width="1.8"/>',
   "series": '<rect x="2" y="5" width="20" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 21h8M9 2l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
-  "episodes": '<path d="M4 6h16M4 12h10M4 18h7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="18" cy="16" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M18 14.6v1.6l1 .8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
   "media": '<path d="M4 5v14M9 5v14M13.5 5.6l4.6 13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M2 21h20" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
   "requests": '<path d="M12 7v5l3 2M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
   "settings": '<circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
@@ -29,8 +28,8 @@
           onclick="this.setAttribute('aria-expanded', this.parentElement.classList.toggle('open'))">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path class="bars" d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="x" d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
   <nav id="menu">
-    {% for key, href, label in [("discover","/","Felfedezés"),("search","/search","Keresés"),("episodes","/episodes","Új részek"),("movies","/movies","Filmek"),("series","/series","Sorozatok"),("media","/media","Saját média"),("requests","/requests","Letöltésre vár"),("hidden","/hidden","Elrejtve"),("settings","/settings","Beállítások")] if key != ("episodes" if standalone else "search") %}
-      <a href="{{ href }}" class="{{ 'on' if page == key }}"><svg viewBox="0 0 24 24">{{ icons[key]|safe }}</svg><span>{{ label }}{% if key == "episodes" %}{% set n = new_episode_count(request) %}{% if n %} <span class="count">({{ "%02d"|format(n) }})</span>{% endif %}{% elif key == "requests" and standalone %}{% set n = found_count() + new_episode_count(request) %}{% if n %} <span class="count" title="megjelent, letölthető">({{ "%02d"|format(n) }})</span>{% endif %}{% endif %}</span></a>
+    {% for key, href, label in [("discover","/","Felfedezés"),("search","/search","Keresés"),("movies","/movies","Filmek"),("series","/series","Sorozatok"),("media","/media","Saját média"),("requests","/requests","Letöltésre vár"),("hidden","/hidden","Elrejtve"),("settings","/settings","Beállítások")] %}
+      <a href="{{ href }}" class="{{ 'on' if page == key }}"><svg viewBox="0 0 24 24">{{ icons[key]|safe }}</svg><span>{{ label }}{% if key == "requests" %}{% set n = found_count() + new_episode_count() %}{% if n %} <span class="count" title="megjelent, letölthető">({{ "%02d"|format(n) }})</span>{% endif %}{% endif %}</span></a>
     {% endfor %}
   </nav>
   {% set tn = tracker_news() %}{% if tn.new or tn.gone %}

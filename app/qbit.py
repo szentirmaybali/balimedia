@@ -1,4 +1,4 @@
-"""The download client of the standalone mode, through its web API (v2; tried with 5.3, older answers are handled too).
+"""The download client, through its web API (v2; tried with 5.3, older answers are handled too).
 
 Everything we add gets a category of ours, one for movies and one for series, and a tag naming the title ('bm-<tmdbId>',
 'bm-tv-<tmdbId>'); we only ever look at these categories, so the user's other downloads are left alone. The release file is fetched here and uploaded: Prowlarr's link
@@ -141,7 +141,7 @@ class Qbit:
         return (True, f"qBit {r.text.lstrip('v')}") if r.status_code == 200 else (False, f"hiba: HTTP {r.status_code}")
 
     def add(self, file: bytes, tmdb_id: int, folder: str, kind: str = MOVIE, stopped: bool = False) -> None:
-        # a folder for each category, as Radarr and Sonarr do it; the client creates it
+        # a folder for each category; the client creates it
         data = {"category": CATEGORIES[kind], "tags": tag(tmdb_id, kind), "savepath": f"{folder.rstrip('/')}/{CATEGORIES[kind]}", "autoTMM": "false"}
         if stopped:
             data |= {"stopped": "true", "paused": "true"}  # the second is what 4.x calls it

@@ -17,12 +17,9 @@ CREATE TABLE IF NOT EXISTS titles (
     year        INTEGER,
     poster      TEXT,
     overview    TEXT,
-    lookup_json TEXT NOT NULL,              -- Radarr/Sonarr lookup object, needed to add it
-    status      TEXT NOT NULL DEFAULT 'new',-- new | requested (in library, no file yet) | have | hidden | waiting
-    arr_id      INTEGER,                    -- id in Radarr/Sonarr when in the library
+    lookup_json TEXT NOT NULL,              -- what TMDB says of it (movies.as_lookup, shows.as_lookup)
+    status      TEXT NOT NULL DEFAULT 'new',-- new | requested (downloading) | have | hidden | waiting
     file_res    INTEGER,                    -- movie: resolution of the file on disk
-    missing     TEXT NOT NULL DEFAULT '[]', -- series: JSON episode codes monitored, without file, not queued
-    queued      TEXT NOT NULL DEFAULT '[]', -- series: JSON episode codes downloading right now
     first_seen  TEXT NOT NULL,
     last_seen   TEXT NOT NULL,
     UNIQUE (kind, ext_id)
@@ -40,7 +37,7 @@ CREATE TABLE IF NOT EXISTS releases (
     title_id   INTEGER REFERENCES titles(id) -- NULL = could not be matched
 );
 CREATE INDEX IF NOT EXISTS releases_title ON releases(title_id);
-CREATE TABLE IF NOT EXISTS imports (       -- standalone mode: finished downloads put among the movies, or why not
+CREATE TABLE IF NOT EXISTS imports (       -- finished downloads put among the movies, or why not
     hash     TEXT PRIMARY KEY,             -- the download client's id
     title_id INTEGER NOT NULL REFERENCES titles(id),
     name     TEXT NOT NULL,
@@ -50,7 +47,7 @@ CREATE TABLE IF NOT EXISTS imports (       -- standalone mode: finished download
     error    TEXT,
     at       TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS grabs (         -- standalone mode: series downloads we started
+CREATE TABLE IF NOT EXISTS grabs (         -- series downloads we started
     hash     TEXT PRIMARY KEY,             -- the download client's id
     title_id INTEGER NOT NULL REFERENCES titles(id),
     guid     TEXT NOT NULL,
@@ -58,7 +55,7 @@ CREATE TABLE IF NOT EXISTS grabs (         -- standalone mode: series downloads 
     codes    TEXT NOT NULL,                -- the episodes it brings, ',' between them
     at       TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS episodes (      -- standalone mode: episodes put among the series
+CREATE TABLE IF NOT EXISTS episodes (      -- episodes put among the series
     hash     TEXT NOT NULL,                -- the download it came from
     code     TEXT NOT NULL,                -- S01E02
     title_id INTEGER NOT NULL REFERENCES titles(id),
@@ -94,9 +91,8 @@ DERIVED = {
     "langs": ("TEXT NOT NULL DEFAULT ''", lambda name: f",{','.join(languages_of(name))},"),
     "episodes": ("TEXT NOT NULL DEFAULT ''", lambda name: ",".join(ep_codes(name))),
 }
-# Title columns added after the first deploy, filled by the next library sync
-TITLE_COLS = {"arr_id": "INTEGER", "file_res": "INTEGER",
-              "missing": "TEXT NOT NULL DEFAULT '[]'", "queued": "TEXT NOT NULL DEFAULT '[]'",
+# Title columns added after the first deploy. A database from before may also have arr_id, missing and queued: unused.
+TITLE_COLS = {"file_res": "INTEGER",
               # overview translated by TMDB ('' = it has none) and its language (NULL = not asked yet)
               "overview_tr": "TEXT", "overview_tr_lang": "TEXT",
               # series only, from TMDB: its status ("Returning Series", "Ended", "Canceled", ...), next episode date,
@@ -107,9 +103,9 @@ TITLE_COLS = {"arr_id": "INTEGER", "file_res": "INTEGER",
               # what fits now, and why it was not downloaded
               "wait_tracker": "TEXT NOT NULL DEFAULT ''", "wait_auto": "INTEGER NOT NULL DEFAULT 1", "wait_checked": "REAL",
               "wait_seen": "INTEGER NOT NULL DEFAULT 0", "wait_found": "TEXT", "wait_note": "TEXT",
-              # standalone mode, series: followed since (date; NULL = not followed)
+              # series: followed since (date; NULL = not followed)
               "followed": "TEXT",
-              # standalone mode: what this title may be downloaded in, NULL = as on the settings page ('' = any language)
+              # what this title may be downloaded in, NULL = as on the settings page ('' = any language)
               "want_res": "INTEGER", "want_lang": "TEXT"}
 
 
@@ -126,7 +122,7 @@ def _migrate(conn) -> None:
     if "feed" not in cols:  # 1 = was in a tracker's newest list, 0 = only found by a search (not shown among the new ones)
         conn.execute("ALTER TABLE releases ADD COLUMN feed INTEGER NOT NULL DEFAULT 1")
         conn.execute("ALTER TABLE releases ADD COLUMN peers INTEGER")  # how many share it, as of the last search
-    if "sent" not in cols:  # standalone mode: 1 = we gave it to the download client
+    if "sent" not in cols:  # 1 = we gave it to the download client
         conn.execute("ALTER TABLE releases ADD COLUMN sent INTEGER NOT NULL DEFAULT 0")
     for guid, name, nfo, res in conn.execute("SELECT guid, name, nfo, resolution FROM releases").fetchall():
         best = resolution(name, nfo)  # every start: name-reading or NFO-reading fixes apply to stored releases
@@ -388,14 +384,14 @@ def forget_grabs(conn, known) -> None:
                              [(g["hash"], c, g["title_id"], now()) for c in left])
             conn.execute("DELETE FROM grabs WHERE hash = ?", (g["hash"],))
             conn.execute("UPDATE releases SET sent = 0 WHERE guid = ?", (g["guid"],))
-    conn.execute("UPDATE titles SET status = 'new' WHERE kind = 'series' AND status = 'requested' AND arr_id IS NULL "
+    conn.execute("UPDATE titles SET status = 'new' WHERE kind = 'series' AND status = 'requested' "
                  "AND id NOT IN (SELECT title_id FROM grabs)")
     conn.commit()
 
 
 def settle_shows(conn) -> None:
     """A requested series with nothing left to wait for is in the library (or, when all of it is gone, new again)."""
-    for (tid,) in conn.execute("SELECT id FROM titles WHERE kind = 'series' AND status = 'requested' AND arr_id IS NULL").fetchall():
+    for (tid,) in conn.execute("SELECT id FROM titles WHERE kind = 'series' AND status = 'requested'").fetchall():
         if not coming(conn, tid):
             conn.execute("UPDATE titles SET status = ? WHERE id = ?", ("have" if own_episodes(conn, tid) else "new", tid))
     conn.commit()
@@ -426,27 +422,6 @@ def add_import(conn, title_id: int, item: dict, path: str | None, res: int, size
     conn.commit()
 
 
-def library_titles(conn, kind: str) -> list:
-    """Titles the library sync must look at (hidden ones keep their status)."""
-    return conn.execute("SELECT * FROM titles WHERE kind = ? AND status != 'hidden'", (kind,)).fetchall()
-
-
-def forget_arr(conn) -> None:
-    """Standalone mode: what Radarr/Sonarr once said about a title (its id there, the episodes missing there) must not count
-    any more: it showed old lists of missing episodes, and kept a finished download from being settled."""
-    conn.execute("UPDATE titles SET arr_id = NULL, missing = '[]', queued = '[]' "
-                 "WHERE arr_id IS NOT NULL OR missing != '[]' OR queued != '[]'")
-    conn.commit()
-
-
-def set_library_state(conn, title_id: int, status: str, arr_id=None, file_res=None,
-                      missing=(), queued=()) -> None:
-    conn.execute(
-        "UPDATE titles SET status = ?, arr_id = ?, file_res = ?, missing = ?, queued = ? WHERE id = ?",
-        (status, arr_id, file_res, json.dumps(sorted(missing)), json.dumps(sorted(queued)), title_id),
-    )
-
-
 def set_status(conn, title_id: int, status: str) -> None:
     conn.execute("UPDATE titles SET status = ? WHERE id = ?", (status, title_id))
     conn.commit()
@@ -458,13 +433,13 @@ def get_title(conn, title_id: int):
 
 def query_titles(conn, min_res: int, kind: str | None = None, statuses=None,
                  title_id: int | None = None, tracker: str | None = None, language: str = "",
-                 limit: int = 300, any_release: bool = False, marked: bool = False,
+                 limit: int = 300, any_release: bool = False,
                  followed: bool = False) -> list[dict]:
     """Titles with at least one qualifying release (>= min_res, from `tracker`, in `language` unless ''),
     or with title_id: that one title even without such a release (then latest/best are None).
     any_release: no release is needed and none is filtered (movies found by a search, not in the new lists).
     followed: only followed series.
-    marked: a series counts only by releases that mark a season or episode.
+    A series is listed only by releases that mark a season or episode: older versions stored matches and daily shows too.
     Newest upload first. latest/best are computed over qualifying releases only."""
     if any_release:
         min_res, language, tracker = 0, "", None
@@ -476,13 +451,11 @@ def query_titles(conn, min_res: int, kind: str | None = None, statuses=None,
         on += " AND r.indexer = ?"
         args.append(tracker)
     if title_id is None and not any_release:
-        on += " AND r.feed = 1"
-        if marked:
-            on += " AND (t.kind = 'movie' OR r.episodes != '')"
+        on += " AND r.feed = 1 AND (t.kind = 'movie' OR r.episodes != '')"
     # one title by id: also without a qualifying release (library-only titles); lists: only with one
     join = "LEFT JOIN" if title_id is not None or any_release else "JOIN"
     sql = ("SELECT t.*, MAX(r.published) AS latest, MAX(r.resolution) AS best, "
-           "GROUP_CONCAT(r.episodes) AS ep_codes, GROUP_CONCAT(DISTINCT r.indexer) AS indexers "
+           "GROUP_CONCAT(DISTINCT r.indexer) AS indexers "
            f"FROM titles t {join} releases r ON {on} WHERE 1=1")
     if kind:
         sql += " AND t.kind = ?"
@@ -533,15 +506,6 @@ def nfo_todo(conn, indexers, limit: int) -> list:
         "ORDER BY r.published DESC LIMIT ?", (*names, limit)).fetchall()
 
 
-def nfo_resolutions(conn, guids) -> dict[str, int]:
-    """guid -> resolution, for the given releases whose NFO is stored."""
-    guids = [g for g in guids if g]
-    if not guids:
-        return {}
-    return dict(conn.execute(f"SELECT guid, resolution FROM releases WHERE nfo != '' AND guid IN "
-                             f"({','.join('?' * len(guids))})", guids).fetchall())
-
-
 def set_nfo(conn, guid: str, text: str) -> int:
     """Store the NFO and the resolution it implies; returns that resolution."""
     name = conn.execute("SELECT name FROM releases WHERE guid = ?", (guid,)).fetchone()[0]
@@ -561,7 +525,7 @@ def release(conn, guid: str):
 
 
 def _enrich(t: dict) -> dict:
-    """Display fields pulled from the stored Radarr/Sonarr lookup object."""
+    """Display fields pulled from the stored lookup object."""
     item = json.loads(t.pop("lookup_json"))
     images = {i["coverType"]: i.get("remoteUrl") for i in item.get("images", [])}
     ratings = item.get("ratings") or {}
@@ -577,18 +541,16 @@ def _enrich(t: dict) -> dict:
         ago=ago(t.get("latest")),
     )
     t["overview"] = t.pop("overview_tr", None) or t.get("overview")
-    t["missing"] = json.loads(t.get("missing") or "[]")
-    t["queued"] = json.loads(t.get("queued") or "[]")
     t["trackers"] = sorted(filter(None, (t.pop("indexers", None) or "").split(",")), key=str.lower)
-    t["new_eps"] = new_episodes(t["missing"], (t.pop("ep_codes", None) or "").split(","))
-    t["run"] = series_run(t, item) if t.get("kind") == "series" else None
+    t["new_eps"] = []  # filled by main.add_news for the followed series
+    t["run"] = series_run(t) if t.get("kind") == "series" else None
     t["name"] = display_name(t.get("title") or "", t.get("year"))
     return t
 
 
 def display_name(title: str, year) -> str:
-    """The title without a trailing "(2015)" that only repeats the year shown next to it: Sonarr adds the year
-    to tell same-named series apart ("The Messengers (2015)")."""
+    """The title without a trailing "(2015)" that only repeats the year shown next to it: some sources add the
+    year to tell same-named series apart ("The Messengers (2015)")."""
     return title[:-len(f" ({year})")] if year and title.endswith(f" ({year})") else title
 
 
@@ -603,53 +565,22 @@ def hu_date(iso: str | None) -> str:
     return f"{y}. {MONTHS[m - 1]} {d}."
 
 
-def series_run(t: dict, item: dict) -> dict | None:
-    """Is the series going on? {"cls", "label", "detail", "source"} for the detail page and the card.
-    TMDB's status when we have it (it tells a cancelled series from a finished one), else Sonarr's."""
+def series_run(t: dict) -> dict | None:
+    """Is the series going on, as TMDB says? {"cls", "label", "detail"} for the detail page and the card."""
     status, nxt, last = t.get("tv_status"), t.get("tv_next"), t.get("tv_last")
-    source = "TMDB"
-    if not status:
-        status = {"continuing": "Returning Series", "ended": "Ended", "upcoming": "Planned"}.get(item.get("status") or "")
-        nxt, last, source = item.get("nextAiring"), item.get("lastAired") or item.get("previousAiring"), "Sonarr"
-    if not status:
-        return None
     year = (last or "")[:4]
     if status == "Returning Series":
-        return {"cls": "on", "label": "Folytatódik", "source": source,
+        return {"cls": "on", "label": "Folytatódik",
                 "detail": f"következő rész: {hu_date(nxt)}" if nxt else "új rész még nincs bejelentve"}
     if status == "Ended":
-        return {"cls": "end", "label": "Befejeződött", "source": source, "detail": year}
+        return {"cls": "end", "label": "Befejeződött", "detail": year}
     if status == "Canceled":
-        return {"cls": "cancel", "label": "Elkaszálták", "source": source,
+        return {"cls": "cancel", "label": "Elkaszálták",
                 "detail": f"{year} óta nincs folytatás" if year else ""}
     if status in ("In Production", "Planned", "Pilot"):
-        return {"cls": "soon", "label": "Készül", "source": source,
+        return {"cls": "soon", "label": "Készül",
                 "detail": f"első rész: {hu_date(nxt)}" if nxt else ""}
     return None
-
-
-def new_episodes(missing: list[str], codes) -> list[str]:
-    """Missing episodes that a qualifying tracker release covers (episode code or its season pack)."""
-    have = {c for c in codes if c}
-    return [m for m in missing if m in have or m[:3] in have]
-
-
-def release_state(t: dict, r: dict) -> str:
-    """For the detail table: 'get' = worth downloading, 'have' = already covered by the library."""
-    if r.get("sent") and t["status"] == "requested":
-        return "queued"
-    if t["status"] not in ("have", "requested") or (t.get("arr_id") is None and not t.get("file_res")):
-        return "get"
-    if t["kind"] == "movie":
-        return "get" if (t.get("file_res") or 0) < r["resolution"] else "have"
-    codes = [c for c in r.get("episodes", "").split(",") if c]
-    if not codes:
-        return "get"
-    if any(m in codes or m[:3] in codes for m in t["missing"]):
-        return "get"
-    if any(q in codes or q[:3] in codes for q in t["queued"]):
-        return "queued"
-    return "have"
 
 
 def ago(iso: str | None) -> str:

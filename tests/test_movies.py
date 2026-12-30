@@ -83,7 +83,7 @@ def test_errors_do_not_carry_the_key(caplog):
         {"guid": "g", "indexer": "TrackerA", "title": "Straw.Dogs.2011.1080p", "imdbId": 999913, "categories": [{"id": 2040}]}])))
     conn = db.connect(":memory:")
     with caplog.at_level(logging.DEBUG, logger="balimedia"):
-        stats = ingest.run(conn, prowlarr, {MOVIE: movies.TmdbMovies(client(status=500))}, [1], sync_library=False)
+        stats = ingest.run(conn, prowlarr, {MOVIE: movies.TmdbMovies(client(status=500))}, [1])
     assert stats["errors"] == 1 and "HTTP 500" in caplog.text and "secretkey" not in caplog.text
     assert not db.has_release(conn, "g")  # tried again on the next poll
 
@@ -98,20 +98,17 @@ def test_ingest_follows_movies_only():
             {"guid": "s", "indexer": "TrackerA", "title": "Lawmen.S01.1080p", "imdbId": 5, "categories": [{"id": 5040}]}])
     conn = db.connect(":memory:")
     stats = ingest.run(conn, Prowlarr("http://p", "k", httpx.MockTransport(feed)),
-                       {MOVIE: movies.TmdbMovies(client(), "hu")}, [1], sync_library=False)
+                       {MOVIE: movies.TmdbMovies(client(), "hu")}, [1])
     assert asked == ["2000"] and (stats["matched"], stats["errors"]) == (1, 0)
     assert db.has_release(conn, "m") and not db.has_release(conn, "s")
 
 
-def test_configured_per_mode():
-    own = config.Settings(mode="own", prowlarr_key="a", tmdb_key="t", indexer_ids=(1,))
-    assert own.standalone and own.configured
-    assert not config.Settings(mode="own", prowlarr_key="a", indexer_ids=(1,)).configured  # TMDB is a must here
-    assert not config.Settings(mode="arr", prowlarr_key="a", tmdb_key="t", indexer_ids=(1,)).configured
-    assert config.Settings().standalone
+def test_configured():
+    assert config.Settings(prowlarr_key="a", tmdb_key="t", indexer_ids=(1,)).configured
+    assert not config.Settings(prowlarr_key="a", indexer_ids=(1,)).configured  # TMDB is a must
 
 
-def test_standalone_pages(monkeypatch, tmp_path):
+def test_pages(monkeypatch, tmp_path):
     for var in config.ENV.values():
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("DB_PATH", str(tmp_path / "t.db"))
@@ -121,14 +118,14 @@ def test_standalone_pages(monkeypatch, tmp_path):
     c = TestClient(main.app, follow_redirects=False)
     c.post("/login", data={"username": "bali", "password": "jelszo-123", "password2": "jelszo-123"})
     monkeypatch.setattr(main, "_options", lambda v: {"indexers": []})
-    config.save(main.conn, {"radarr_url": "http://r:1", "radarr_key": "rk", "indexer_ids": [1]})
+    # an install that worked through Radarr and Sonarr before: after the update it asks for what is missing, then goes on
+    for key, value in (("mode", "arr"), ("radarr_key", "rk"), ("prowlarr_key", "k"), ("indexer_ids", [1])):
+        config.set_raw(main.conn, key, value)
     main.reconfigure()
-    assert not main.cfg.standalone and "Áttérés az önálló" in c.get("/settings").text  # set up before: an update leaves it alone
-    c.post("/settings", data={"min_resolution": "1080"})
-    assert not main.cfg.standalone
-    c.post("/settings", data={"mode": "own", "prowlarr_url": "http://p:1", "prowlarr_key": "k", "tmdb_key": "t"})
-    assert main.cfg.configured and main.cfg.standalone and list(main.libs) == [MOVIE, SERIES]
-    assert (main.cfg.radarr_url, main.cfg.radarr_key) == ("http://r:1", "rk")  # kept
+    assert c.get("/").headers["location"] == "/settings" and "a TMDB-kulcs" in c.get("/settings").text
+    c.post("/settings", data={"prowlarr_url": "http://p:1", "tmdb_key": "t"})
+    assert main.cfg.configured and list(main.libs) == [MOVIE, SERIES]
+    assert config.get_raw(main.conn, "radarr_key") == "rk"  # nothing of the user's is thrown away
 
     film = db.upsert_title(main.conn, "movie", movies.as_lookup(DOGS), in_library=False)
     show = db.upsert_title(main.conn, "series", {"tvdbId": 1, "title": "Lawmen"}, in_library=False)
@@ -141,8 +138,6 @@ def test_standalone_pages(monkeypatch, tmp_path):
     assert c.get("/movies").status_code == 200 and "Straw Dogs" in c.get("/movies").text
     assert c.get("/hidden").status_code == 200
     assert "Lawmen" not in c.get("/series").text  # its release marks no episode
-    for path in (f"/library/movie/{DOGS['id']}",):
-        assert c.get(path).status_code == 404, path
     page = c.get(f"/title/{film}").text
     assert "X.1080p.HUN-X" in page and "Letöltés</button>" not in page and "adarr" not in page
     assert "Nincs beállítva a letöltő" in c.post(f"/titles/{film}/request").text  # no download client yet
@@ -153,5 +148,3 @@ def test_standalone_pages(monkeypatch, tmp_path):
 
     page = c.get("/settings").text.lower()
     assert "radarr" not in page and "sonarr" not in page
-    c.post("/settings", data={"mode": "arr"})
-    assert main.cfg.standalone  # no way back from the page

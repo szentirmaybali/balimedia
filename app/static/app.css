@@ -249,39 +249,17 @@ td a:hover { color:var(--accent-2); } tr.low td { opacity:.4; }
 .chips-left { display:flex; flex-direction:column; align-items:flex-start; gap:.25rem; }
 .chip.trk { color:var(--muted); letter-spacing:.03em; }
 
-/* season / episode picker */
-#seasons { scroll-margin-top:4.5rem; } /* clear the sticky top bar */
-.seasons { display:flex; flex-direction:column; gap:.8rem; margin-top:.4rem; }
+/* seasons of a series */
 .season { background:linear-gradient(180deg,var(--bg-elev-2),var(--bg-elev)); border:1px solid var(--border);
   border-radius:var(--radius-sm); padding:.85rem 1rem; }
-.season.done { opacity:.7; }
-.season.elsewhere { opacity:.45; }
-.season-head { display:flex; align-items:center; gap:.9rem; flex-wrap:wrap; }
-.season-head h3 { font-size:1.05rem; font-weight:600; }
 .season-meta { font:.8125rem var(--font-mono); color:var(--muted-2); margin-right:auto; }
-.season-head button { flex:1 0 100%; }
-.eps { display:grid; grid-template-columns:repeat(auto-fill,minmax(2.75rem,1fr)); gap:.4rem; margin-top:.7rem; }
-.ep { font:500 .875rem var(--font-mono); min-width:2.75rem; min-height:2.75rem; align-items:center; justify-content:center; padding:.3rem .45rem; border-radius:8px;
-  border:1px solid var(--border-strong); color:var(--muted-2); user-select:none; display:inline-flex; }
-.ep.have { color:#041018; background:var(--accent); border-color:var(--accent); }
-.ep.queued { color:var(--accent-2); border-color:rgba(var(--accent-2-rgb),.6); }
-.ep.none { opacity:.45; border-style:dashed; }
-label.ep.get { color:var(--text); cursor:pointer; position:relative; }
-label.ep.get:hover { border-color:rgba(var(--accent-rgb),.6); }
-label.ep input { position:absolute; opacity:0; pointer-events:none; }
-label.ep:has(input:checked) { background:rgba(var(--accent-2-rgb),.18); border-color:var(--accent-2); color:var(--accent-2); }
-label.ep:has(input:disabled), .legend i.pack { cursor:help; color:var(--muted-2); border-style:dotted; border-color:rgba(var(--accent-rgb),.45); }
-.seasons-foot { display:flex; align-items:center; gap:1rem; flex-wrap:wrap; margin-top:.3rem; }
-.seasons-foot button { flex:1 0 100%; }
-.legend { font:.75rem var(--font-mono); color:var(--muted-2); display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; }
-.legend i { min-width:0; min-height:0; width:.75rem; height:.75rem; padding:0; border-radius:3px; }
 .busy { display:none; font:.8125rem var(--font-mono); color:var(--accent-2); }
 .busy.htmx-request { display:inline; }
 .note { font:.875rem var(--font-mono); padding:.6rem .8rem; border-radius:var(--radius-sm); }
 .note.ok { color:var(--accent); background:rgba(var(--accent-rgb),.08); border:1px solid rgba(var(--accent-rgb),.3); }
 .note.bad { color:var(--danger); background:rgba(242,114,114,.08); border:1px solid rgba(242,114,114,.3); }
 
-/* standalone mode: seasons that open */
+/* seasons that open */
 .shows { display:flex; flex-direction:column; gap:.8rem; }
 details.season { min-width:0; }
 details.season > summary { display:flex; align-items:center; gap:.4rem .9rem; flex-wrap:wrap; min-height:2.75rem; cursor:pointer; list-style:none; }
@@ -401,7 +379,6 @@ button.link:hover { color:var(--accent-2); transform:none; box-shadow:none; }
   .hero-in { flex-direction:row; align-items:flex-end; gap:1.8rem; }
   aside.side.open nav { display:grid; grid-template-columns:1fr 1fr; }
   tbody { grid-template-columns:repeat(2,minmax(0,1fr)); }
-  .season-head button, .seasons-foot button { flex:0 0 auto; }
   .login { padding:2rem; }
 }
 
@@ -419,7 +396,7 @@ button.link:hover { color:var(--accent-2); transform:none; box-shadow:none; }
   aside.side nav a { min-height:0; font-size:.875rem; }
   aside.side nav a.on::before { left:-.9rem; }
   .side-foot { display:flex; width:auto; margin-top:auto; padding:0 .4rem; border-top:0; }
-  #poll-msg, .season-meta, .legend, .busy, .conn-state, .settings label, .login label, .err, .dim, button.link, .panel dt,
+  #poll-msg, .season-meta, .busy, .conn-state, .settings label, .login label, .err, .dim, button.link, .panel dt,
   .over .yr, .genres span, .facts-grid > div > span:first-child { font-size:.6875rem; }
   main { margin-left:15.5rem; padding:2rem clamp(1rem,3vw,2.6rem) 4rem; }
 
@@ -465,10 +442,6 @@ button.link:hover { color:var(--accent-2); transform:none; box-shadow:none; }
   td[data-label]::before { content:none; }
   td.act button { width:auto; white-space:nowrap; }
 
-  #seasons { scroll-margin-top:0; }
-  .eps { display:flex; flex-wrap:wrap; gap:.35rem; }
-  .ep { display:inline-block; font-size:.75rem; min-width:2.4rem; min-height:0; text-align:center; }
-  .legend { flex-wrap:nowrap; margin-left:auto; }
   .note { font-size:.75rem; }
 
   .settings section { padding:1.2rem 1.3rem 1.3rem; }

@@ -46,7 +46,6 @@ def test_switched_off_it_only_tells(monkeypatch, tmp_path):
     assert "Automatikus letöltés: ki" in c.post(f"/titles/{tid}/follow", data={"auto": 0}).text
     assert db.get_title(main.conn, tid)["followed"] == DAY(-3)  # since then, as before
     assert main.check_followed() == 0 and server.items == {}
-    assert c.get("/episodes").headers["location"] == "/requests"
     page = c.get("/requests").text
     assert "Letölthető új részek" in page and page.count(f'id="t{tid}"') == 1  # not once more among the followed ones
     assert "S04E02 +1" in page and "(02)" in page and 'href="/episodes"' not in page and "Új részek</h2>" in c.get("/").text

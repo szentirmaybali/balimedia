@@ -138,8 +138,7 @@ def test_poller_fills_nfos_newest_first_and_stops_on_failure(monkeypatch, tmp_pa
     import app.main as main
     main = importlib.reload(main)
     monkeypatch.setattr(main, "cfg", config.Settings(
-        mode="arr", prowlarr_key="a", radarr_key="b", sonarr_key="c", indexer_ids=(1,), radarr_profile=7, radarr_root="/m",
-        sonarr_profile=7, sonarr_root="/t", nfo_urls={"trackera": "https://tracker.example/nfo?id={id}"}))
+        prowlarr_key="a", tmdb_key="t", indexer_ids=(1,), nfo_urls={"trackera": "https://tracker.example/nfo?id={id}"}))
     monkeypatch.setattr(main, "NFO_PAUSE_S", 0)
     with main.lock:
         tid = db.upsert_title(main.conn, "movie", {"tmdbId": 1, "title": "Film"}, in_library=False)
@@ -164,7 +163,6 @@ def test_poller_fills_nfos_newest_first_and_stops_on_failure(monkeypatch, tmp_pa
     with main.lock:
         rows = dict(main.conn.execute("SELECT guid, resolution FROM releases WHERE nfo IS NOT NULL").fetchall())
         assert rows == {"new": 1080}  # the NFO's picture size replaced the name's UHD
-        assert db.nfo_resolutions(main.conn, ["new", "old", None]) == {"new": 1080}
 
 
 NFO_TEXT = "Video\nWidth....: 1 920 pixels\nHeight...: 1 080 pixels\nFormat...: AVC\n"
@@ -224,8 +222,7 @@ def test_watched_trackers_get_their_nfo_address(monkeypatch, tmp_path):
     import app.main as main
     main = importlib.reload(main)
     with main.lock:
-        config.save(main.conn, {"prowlarr_key": "a", "radarr_key": "b", "sonarr_key": "c", "indexer_ids": [1, 2, 3],
-                                "radarr_profile": 7, "radarr_root": "/m", "sonarr_profile": 7, "sonarr_root": "/t",
+        config.save(main.conn, {"prowlarr_key": "a", "tmdb_key": "t", "indexer_ids": [1, 2, 3],
                                 "nfo_urls": {"trackera": "https://a.example/nfo?id={id}"}})
     main.reconfigure()
     monkeypatch.setattr(main.Prowlarr, "indexers", lambda self: [{"id": 1, "name": "TrackerA"}, {"id": 2, "name": "TrackerB"},

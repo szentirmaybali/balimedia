@@ -147,7 +147,7 @@ def test_request_and_download_pages(monkeypatch, tmp_path):
     from fastapi.testclient import TestClient
     c = TestClient(main.app, follow_redirects=False)
     c.post("/login", data={"username": "bali", "password": "jelszo-123", "password2": "jelszo-123"})
-    config.save(main.conn, {"mode": "own", "prowlarr_key": "k", "tmdb_key": "t", "indexer_ids": [1, 2], "qbit_password": "good"})
+    config.save(main.conn, {"prowlarr_key": "k", "tmdb_key": "t", "indexer_ids": [1, 2], "qbit_password": "good"})
     config.set_raw(main.conn, "known_indexers", {"1": "TrackerA", "2": "TrackerB"})
     main.reconfigure()
     assert main.qbit_client and "good" not in str(config.SECRETS)
@@ -189,6 +189,10 @@ def test_request_and_download_pages(monkeypatch, tmp_path):
     main._links.clear()  # restarted: the link is looked up again
     r = c.post(f"/titles/{tid}/grab", data={"guid": "b"})
     assert "elküldve" in r.text and r.headers["HX-Refresh"] and fetched[-1] == "http://p/b?apikey=SECRET"
+
+    sent = (len(fetched), len(server.added))
+    r = c.post(f"/titles/{tid}/grab", data={"guid": "b"})  # a second click on the same one: nothing more happens
+    assert "elküldve" in r.text and (len(fetched), len(server.added)) == sent
 
     db.set_status(main.conn, tid, "new")
     monkeypatch.setattr(main.cfg, "min_resolution", 4320)

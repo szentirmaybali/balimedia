@@ -10,10 +10,10 @@
   {% elif t.status == "waiting" %}<span class="status newep" title="Várólistán"><svg viewBox="0 0 24 24"><path d="M12 7v5l3 2" fill="none" stroke="#041018" stroke-width="3" stroke-linecap="round"/></svg></span>{% endif %}
   <div class="chips">
     <div class="chips-left">
-      {% set dl = downloads().get(t.ext_id) if standalone and t.kind == "movie" and t.status == "requested" %}{% if dl %}<span class="chip newep">{{ dl.label }}</span>{% endif %}
+      {% set dl = downloads().get(t.ext_id) if t.kind == "movie" and t.status == "requested" %}{% if dl %}<span class="chip newep">{{ dl.label }}</span>{% endif %}
       {% if t.status == "waiting" %}<span class="chip newep">{{ "megjelent" if t.wait_found else "várólista" }}</span>{% endif %}
       {% if t.followed and t.status != "requested" %}<span class="chip newep">követve</span>{% endif %}
-      {% if standalone and t.kind == "series" and t.status == "requested" %}{% set all = show_downloads(t.id) %}{% if all %}<span class="chip newep">{{ "letöltve" if not all|rejectattr("state.done")|list else "letöltés · " ~ (all|rejectattr("state.done")|list|length) }}</span>{% endif %}{% endif %}
+      {% if t.kind == "series" and t.status == "requested" %}{% set all = show_downloads(t.id) %}{% if all %}<span class="chip newep">{{ "letöltve" if not all|rejectattr("state.done")|list else "letöltés · " ~ (all|rejectattr("state.done")|list|length) }}</span>{% endif %}{% endif %}
       {% for tr in t.trackers if not dl %}<span class="chip trk">{{ tr|short }}</span>{% endfor %}
       {% if t.new_eps %}<span class="chip newep">új: {{ t.new_eps[0] }}{{ " +" ~ (t.new_eps|length - 1) if t.new_eps|length > 1 }}</span>{% elif not dl and (t.best or t.status != "waiting") %}<span class="chip q{{ t.best }}">{{ t.best ~ "p" if t.best else "?" }}</span>{% endif %}
     </div>
@@ -26,14 +26,13 @@
       <p>{{ t.overview or "" }}</p>
     </a>
     {% if error %}<div class="err">{{ error }}</div>{% endif %}
-    {% if standalone and t.kind == "series" and t.status == "requested" %}{% set all = show_downloads(t.id) %}
+    {% if t.kind == "series" and t.status == "requested" %}{% set all = show_downloads(t.id) %}
       {% for g in all[:3] %}<div class="src">{{ g.codes|span }}{% if g.error %} · nem került a helyére{% elif g.state %} · {{ g.state.label }}{{ " · " ~ g.state.detail if g.state.detail }}{% endif %}</div>{% endfor %}
       {% if all|length > 3 %}<div class="src">és még {{ all|length - 3 }} letöltés</div>{% endif %}
-    {% elif t.new_eps %}<div class="src">hiányzik: {{ t.new_eps|span }}</div>
-    {% elif t.status == "new" and not standalone %}<div class="src">forrás: {{ tracker|lower if tracker else "radarr/sonarr dönt" }}</div>{% endif %}
+    {% elif t.new_eps %}<div class="src">hiányzik: {{ t.new_eps|span }}</div>{% endif %}
     <div class="acts">
       {% if t.status == "new" and t.kind == "series" and not t.new_eps %}
-        <a class="btn sm" href="/title/{{ t.id }}#{{ "kiadasok" if standalone else "seasons" }}">
+        <a class="btn sm" href="/title/{{ t.id }}#kiadasok">
           <svg viewBox="0 0 24 24"><path d="M12 4v12m0 0-5-5m5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>Évadok</a>
         <button class="sm ghost" title="Elrejt" hx-post="/titles/{{ t.id }}/hidden" hx-target="#t{{ t.id }}" hx-swap="outerHTML">✕</button>
       {% elif t.status == "new" and not t.new_eps %}

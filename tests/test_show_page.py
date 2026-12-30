@@ -89,7 +89,7 @@ def app_with(monkeypatch, tmp_path, answers, asked):
     from fastapi.testclient import TestClient
     c = TestClient(main.app, follow_redirects=False)
     c.post("/login", data={"username": "bali", "password": "jelszo-123", "password2": "jelszo-123"})
-    config.save(main.conn, {"mode": "own", "prowlarr_key": "k", "tmdb_key": "t", "indexer_ids": [1, 2], "language": "hu"})
+    config.save(main.conn, {"prowlarr_key": "k", "tmdb_key": "t", "indexer_ids": [1, 2], "language": "hu"})
     main.reconfigure()
     main.prowlarr = prowlarr(answers, asked)
     main.tmdb_client = tmdb_shows()
@@ -197,6 +197,8 @@ def test_series_on_the_disk(monkeypatch, tmp_path):
     assert f'href="/title/{tid}"' in c.get("/media").text and "1 rész" in c.get("/media").text
     assert "1 / 4 megvan" in c.get(f"/titles/{tid}/show").text and "megvan · 1080p" in c.get(f"/titles/{tid}/show/4").text
     assert "Követés" in c.get(f"/title/{tid}").text
+    main._collection.append(dict(main._collection[0], ext_id=main.conn.execute("SELECT ext_id FROM titles WHERE id = ?", (tid,)).fetchone()[0], title="Másik"))
+    assert [i["href"] for i in main.my_media(None, "series")][-1].startswith("/show/")  # its TMDB id is the TVDB id of the first: not the same series
     main.players[0].shows = lambda: []
     main.refresh_media()
     assert db.get_title(main.conn, tid)["status"] == "new"

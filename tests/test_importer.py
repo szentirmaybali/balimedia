@@ -104,7 +104,7 @@ def test_finished_downloads_are_imported(monkeypatch, tmp_path, disk):
     from fastapi.testclient import TestClient
     c = TestClient(main.app, follow_redirects=False)
     c.post("/login", data={"username": "bali", "password": "jelszo-123", "password2": "jelszo-123"})
-    config.save(main.conn, {"mode": "own", "prowlarr_key": "k", "tmdb_key": "t", "indexer_ids": [1], "qbit_password": "good",
+    config.save(main.conn, {"prowlarr_key": "k", "tmdb_key": "t", "indexer_ids": [1], "qbit_password": "good",
                             "movie_folder": str(disk / "movies"), "qbit_folder": str(disk / "downloads")})
     main.reconfigure()
     server, told = Client(), []
@@ -153,3 +153,18 @@ def test_state_of_a_release():
     assert state(["/m/Film (2020)/Film (2020) - 1080p.mkv"]) == state(["/m/F/Film.2020.1080p.HuN-Y.mkv"]) == state([]) == "get"
     gone = [{"name": "Film.2020.1080p.HuN-X", "path": None}]
     assert movies.state_of(dict(r, sent=1), "new", gone, []) == "get" and movies.state_of(dict(r, sent=1), "requested", [], []) == "queued"
+
+
+def test_a_title_with_a_sample_word(tmp_path):
+    from app import remover, shows
+    title, name = "Trailer Park Boys (2001)", "Trailer.Park.Boys.S01E01.1080p-X"
+    assert not importer.is_sample(f"{name}.mkv", title) and not importer.is_sample("Proof.2015.S01E02.mkv", "Proof")
+    assert importer.is_sample(f"{name}.sample.mkv", title) and importer.is_sample(f"sample-{name}.mkv", title)
+    assert importer.is_sample(f"{name}.mkv", "Something Else")
+    d = make(tmp_path / name, {f"{name}.mkv": 90, "sample.mkv": 1})
+    files = [str(d / n) for n in (f"{name}.mkv", "sample.mkv")]
+    assert importer.episodes(files, shows.file_codes, [], title) == [(["S01E01"], files[0], [])]
+    assert importer.episodes(files[1:], shows.file_codes, ["S01E01"], title) == []  # the sample is complete first
+    assert list(remover._videos(str(d), title)) == files[:1]
+    alone = make(tmp_path / "Proof", {"Proof.mkv": 5})
+    assert len(remover._videos(str(alone))) == 1  # a name in another language: then all of it counts, or it would seem to hold nothing

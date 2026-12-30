@@ -64,19 +64,17 @@ def test_fill_stops_on_bad_key_and_hides_it():
     assert not ok and msg == "hibás kulcs" and "secretkey" not in msg
 
 
-def test_series_run_label_from_tmdb_then_sonarr():
+def test_series_run_label():
     from app.db import series_run, hu_date
     assert hu_date("2027-01-12") == "2027. jan. 12." and hu_date(None) == ""
-    cancelled = series_run({"tv_status": "Canceled", "tv_last": "2015-07-24"}, {"status": "ended"})
-    assert cancelled == {"cls": "cancel", "label": "Elkaszálták", "source": "TMDB", "detail": "2015 óta nincs folytatás"}
-    on = series_run({"tv_status": "Returning Series", "tv_next": "2027-01-12"}, {})
+    cancelled = series_run({"tv_status": "Canceled", "tv_last": "2015-07-24"})
+    assert cancelled == {"cls": "cancel", "label": "Elkaszálták", "detail": "2015 óta nincs folytatás"}
+    on = series_run({"tv_status": "Returning Series", "tv_next": "2027-01-12"})
     assert (on["label"], on["detail"]) == ("Folytatódik", "következő rész: 2027. jan. 12.")
-    assert series_run({"tv_status": "Returning Series"}, {})["detail"] == "új rész még nincs bejelentve"
-    # no TMDB answer yet: Sonarr's status (it cannot tell cancelled from finished)
-    ended = series_run({}, {"status": "ended", "lastAired": "2019-05-19T00:00:00Z"})
-    assert (ended["label"], ended["detail"], ended["source"]) == ("Befejeződött", "2019", "Sonarr")
-    assert series_run({}, {"status": "upcoming"})["label"] == "Készül"
-    assert series_run({}, {}) is None
+    assert series_run({"tv_status": "Returning Series"})["detail"] == "új rész még nincs bejelentve"
+    ended = series_run({"tv_status": "Ended", "tv_last": "2019-05-19"})
+    assert (ended["label"], ended["detail"]) == ("Befejeződött", "2019")
+    assert series_run({"tv_status": "Planned"})["label"] == "Készül" and series_run({}) is None  # TMDB has not said
 
 
 def test_fill_status_asks_due_series_and_stops_on_failure():

@@ -12,9 +12,7 @@ def results(cfg: config.Settings) -> list[tuple[str, str]]:
     def add(name: str, answer: tuple[bool, str], needed: bool = True) -> None:
         out.append(("ok" if answer[0] else "bad" if needed else "warn", f"{name}: {answer[1]}"))
 
-    add("Prowlarr", detect.check("prowlarr", cfg.prowlarr_url, cfg.prowlarr_key))
-    if not cfg.standalone:
-        return out + [("warn", "ez a balimedia még a Radarr és a Sonarr segítségével dolgozik; az áttérés a Beállításokban választható")]
+    add("Prowlarr", detect.check(cfg.prowlarr_url, cfg.prowlarr_key))
     out.append(("ok", f"{len(cfg.indexer_ids)} figyelt tracker") if cfg.indexer_ids else ("bad", "nincs kiválasztva egy tracker sem"))
     add("TMDB", tmdb.Tmdb(cfg.tmdb_key, timeout=6).check() if cfg.tmdb_key else (False, "nincs kulcs"))
     add("qBittorrent", qbit.Qbit(cfg.qbit_url, cfg.qbit_user, cfg.qbit_password).check() if cfg.qbit_password else (False, "nincs jelszó"))

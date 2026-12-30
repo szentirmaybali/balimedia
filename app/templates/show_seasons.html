@@ -1,4 +1,4 @@
-{# the seasons of a series in standalone mode; each loads when it is opened #}
+{# the seasons of a series; each loads when it is opened #}
 <script>
 function epCount(el) {  // how many episodes are ticked for deletion in this season
   const box = el.closest('.ep-box'), all = [...box.querySelectorAll('input[name=code]')], n = all.filter(c => c.checked).length;

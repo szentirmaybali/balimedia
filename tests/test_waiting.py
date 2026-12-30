@@ -37,7 +37,7 @@ def site(monkeypatch, tmp_path):
     from fastapi.testclient import TestClient
     c = TestClient(main.app, follow_redirects=False)
     c.post("/login", data={"username": "bali", "password": "jelszo-123", "password2": "jelszo-123"})
-    config.save(main.conn, {"mode": "own", "prowlarr_key": "k", "tmdb_key": "t", "indexer_ids": [1, 2], "qbit_password": "good"})
+    config.save(main.conn, {"prowlarr_key": "k", "tmdb_key": "t", "indexer_ids": [1, 2], "qbit_password": "good"})
     config.set_raw(main.conn, "known_indexers", {"1": "TrackerA", "2": "TrackerB"})
     main.reconfigure()
     main.server, main.asked, main.answers = Client(), [], {}

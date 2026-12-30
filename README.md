@@ -160,15 +160,14 @@ docker compose pull && docker compose up -d
 
 A beállítások a `data/` mappában maradnak. Benne vannak a kulcsaid is, ezért **a `data/` mappát és a `.env` fájlt ne oszd meg senkivel**. Mentéshez állítsd le a balimediát, és másold el a `data/` mappát.
 
-### Radarros és Sonarros telepítésről
+### Ha eddig Radarral és Sonarral használtad
 
-Ha a balimediát korábban Radarral és Sonarral állítottad be, a frissítés után is úgy működik tovább, a régi `compose.yaml` fájloddal is. Az önálló működéshez:
+Az 1.0.0 utáni verziók csak önállóan működnek: a balimedia a Radarrt és a Sonarrt már nem használja. A filmjeidhez és a sorozataidhoz nem nyúl, a listáid és a többi beállításod megmarad.
 
-1. Állítsd le, és másold el a `data/` mappát.
-2. Töltsd le az új `compose.yaml` fájlt, és a `.env` fájlba írd be a `MEDIA_DIR` sort. A beállításaid megmaradnak: az új fájl ugyanazt a `data/` mappát használja.
-3. Indítsd el, és a Beállításokban töltsd ki a TMDB és a qBittorrent adatait, majd pipáld be az *Áttérés az önálló működésre* sort.
-
-Visszaút a beállítások oldalán nincs, csak a mentésből.
+1. Állítsd le, és másold el a `data/` mappát. Visszaút csak ebből a mentésből van, a régi verzióval (`BALIMEDIA_IMAGE=ghcr.io/szentirmaybali/balimedia:1.0.0`).
+2. Töltsd le az új `compose.yaml` fájlt, és a `.env` fájlba írd be a `MEDIA_DIR` sort. Az új fájl ugyanazt a `data/` mappát használja.
+3. Indítsd el, és a Beállításokban töltsd ki a TMDB és a qBittorrent adatait.
+4. A Radarrban és a Sonarrban kapcsold ki a figyelést, különben ugyanazt ők is letöltik.
 
 ## Jó tudni
 

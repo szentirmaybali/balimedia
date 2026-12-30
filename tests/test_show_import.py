@@ -1,3 +1,4 @@
+import json
 import os
 
 from app import config, db, importer, plex, shows
@@ -138,15 +139,15 @@ def test_known_folders(tmp_path):
 def test_a_series_that_came_from_sonarr(monkeypatch, tmp_path):
     main, c, server, tid, finish, tree = start(monkeypatch, tmp_path, PACK)
     left = [f"S0{s}E{n:02d}" for s in (1, 2, 4) for n in range(1, 11)]
-    db.set_library_state(main.conn, tid, "have", arr_id=7, missing=left, queued=["S04E09"])
+    for column in ("arr_id INTEGER", "missing TEXT NOT NULL DEFAULT '[]'", "queued TEXT NOT NULL DEFAULT '[]'"):  # as in the user's database
+        main.conn.execute(f"ALTER TABLE titles ADD COLUMN {column}")
+    main.conn.execute("UPDATE titles SET status = 'have', arr_id = 7, missing = ?, queued = ? WHERE id = ?", (json.dumps(left), '["S04E09"]', tid))
     kept = main.qbit_client, main.prowlarr, main.tmdb_client
     main.reconfigure()  # as at every start
     main.players, (main.qbit_client, main.prowlarr, main.tmdb_client) = [], kept
     for lib in main.libs.values():
         lib.client = main.tmdb_client
     main.templates.env.globals["can_download"] = True
-    t = db.get_title(main.conn, tid)
-    assert (t["arr_id"], t["missing"], t["queued"], t["status"]) == (None, "[]", "[]", "have")
     c.get(f"/titles/{tid}/show/4")
     c.post(f"/titles/{tid}/show/4")
     page = c.get("/requests").text

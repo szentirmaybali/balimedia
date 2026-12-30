@@ -1,4 +1,4 @@
-"""Standalone mode: taking a movie or episodes off the disk. The file in the library and the one the download client shares are one
+"""Taking a movie or episodes off the disk. The file in the library and the one the download client shares are one
 file under two names, so space is only freed when both are gone. The download is found by that identity (device and inode),
 never by its name, and one that also holds something else is left alone.
 
@@ -9,12 +9,8 @@ import os
 from .importer import SUBS, VIDEO, is_sample
 
 log = logging.getLogger("balimedia")
-HELPER = ".plexmatch"  # a few lines Sonarr leaves in a series' folder for Plex; worth nothing without the series
+HELPER = ".plexmatch"  # a few lines other programs leave in a series' folder for Plex; worth nothing without the series
 SHORT_DAYS = 3  # sharing for less than this gets a warning: many trackers mind it
-
-
-class RemoveProblem(Exception):
-    """Readable reason, shown in the dialog. Nothing has been deleted."""
 
 
 def _inside(path: str, folder: str) -> bool:
@@ -27,16 +23,16 @@ def _identity(path: str) -> str:
     return f"{s.st_dev}:{s.st_ino}"
 
 
-def _videos(content: str) -> dict[str, str]:
-    """{path: identity} of the video files of a download, without samples."""
+def _videos(content: str, title: str = "") -> dict[str, str]:
+    """{path: identity} of the video files of a download, without samples (when it looks like nothing but samples, all count)."""
     found = [content] if os.path.isfile(content) else [os.path.join(d, n) for d, _, names in os.walk(content) for n in names]
+    found = [p for p in found if os.path.splitext(p)[1].lower() in VIDEO]
     out = {}
-    for path in found:
-        if os.path.splitext(path)[1].lower() in VIDEO and not (path != content and is_sample(os.path.relpath(path, content))):
-            try:
-                out[path] = _identity(path)
-            except OSError:
-                pass
+    for path in [p for p in found if p == content or not is_sample(os.path.relpath(p, content), title)] or found:
+        try:
+            out[path] = _identity(path)
+        except OSError:
+            pass
     return out
 
 
@@ -47,11 +43,11 @@ def subtitles(video: str) -> list[str]:
                   if n.startswith(stem + ".") and os.path.splitext(n)[1].lower() in SUBS)
 
 
-def look(paths, items: list[dict], folder: str, download_folder: str, together: bool = False) -> list[dict]:
+def look(paths, items: list[dict], folder: str, download_folder: str, together: bool = False, title: str = "") -> list[dict]:
     """What can be deleted: one entry for each file, with the downloads that hold the same file. together = all of these go at
     once (episodes), so a pack may go when every video in it is one of them; else a download may hold only that one file.
     items: the client's downloads (hash, name, path, days, ratio), [] when it cannot be asked."""
-    contents = [(i, _videos(i["path"])) for i in items if i["path"] and _inside(i["path"], download_folder)]
+    contents = [(i, _videos(i["path"], title)) for i in items if i["path"] and _inside(i["path"], download_folder)]
     out, seen, wanted = [], set(), set()
     if together:
         wanted = {_identity(p) for p in paths if os.path.isfile(p) and not os.path.islink(p) and _inside(p, folder)}
@@ -84,9 +80,9 @@ def look(paths, items: list[dict], folder: str, download_folder: str, together: 
     return out
 
 
-def only_this(item: dict, download_folder: str) -> bool:
+def only_this(item: dict, download_folder: str, title: str = "") -> bool:
     """May a download with nothing in the library go? Not when one of its videos has another name somewhere: it is in use."""
-    return bool(item["path"]) and _inside(item["path"], download_folder) and all(os.stat(p).st_nlink == 1 for p in _videos(item["path"]))
+    return bool(item["path"]) and _inside(item["path"], download_folder) and all(os.stat(p).st_nlink == 1 for p in _videos(item["path"], title))
 
 
 def delete_files(entry: dict, folder: str) -> None:

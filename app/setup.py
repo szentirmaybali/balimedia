@@ -10,7 +10,7 @@ import time
 
 import httpx
 
-from . import auth, config, detect, importer, jellyfin, qbit, tmdb
+from . import auth, config, detect, importer, qbit, tmdb
 from .arr import Prowlarr
 
 WAIT_S = 180  # a first start on a slow machine
@@ -46,7 +46,7 @@ def http(url: str, transport=None) -> httpx.Client:
 
 def set_up_prowlarr(url: str, user: str, password: str, transport=None, wait: float = WAIT_S) -> str:
     """-> its API key. Without a login Prowlarr lets nobody in, so it gets the common account."""
-    key = until(lambda: detect.find_key("prowlarr"), wait)
+    key = until(lambda: detect.find_key(), wait)
     if not key:
         raise SetupError("nem készült el a beállításfájlja")
     c = http(url, transport)

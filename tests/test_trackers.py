@@ -31,8 +31,7 @@ def test_sync_banner_rename_and_seen(monkeypatch, tmp_path):
     import app.main as main
     main = importlib.reload(main)
     with main.lock:
-        config.save(main.conn, {"prowlarr_key": "a", "radarr_key": "b", "sonarr_key": "c", "indexer_ids": [1, 2],
-                                "radarr_profile": 7, "radarr_root": "/m", "sonarr_profile": 7, "sonarr_root": "/t",
+        config.save(main.conn, {"prowlarr_key": "a", "tmdb_key": "t", "indexer_ids": [1, 2],
                                 "tracker_short": {"trackerb": "TB"},
                                 "nfo_urls": {"trackerb": "https://tracker.example/nfo?id={id}"}})
     main.reconfigure()
@@ -56,7 +55,7 @@ def test_sync_banner_rename_and_seen(monkeypatch, tmp_path):
     asked = []
     monkeypatch.setattr(main.ingest, "run", lambda conn, p, libs, ids, *a, **kw: asked.append(ids) or {"new": 0, "matched": 0})
     monkeypatch.setattr(main, "translate", lambda: None)
-    monkeypatch.setattr(main, "refresh_collection", lambda: None)
+    monkeypatch.setattr(main, "refresh_media", lambda: None)
     main.poll_once()
     assert asked == [[2]] and main._tracker_news["gone"] == ["TrackerA"]
     with main.lock:
