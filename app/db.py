@@ -1,8 +1,11 @@
+import hashlib
 import json
 import os
 import sqlite3
 from datetime import datetime, timezone
+from pathlib import Path
 
+from . import arr, nfo as nfo_reader
 from .arr import ep_codes, resolution_of
 from .langs import languages_of
 from .nfo import parse as parse_nfo, resolution as nfo_resolution
@@ -124,10 +127,7 @@ def _migrate(conn) -> None:
         conn.execute("ALTER TABLE releases ADD COLUMN peers INTEGER")  # how many share it, as of the last search
     if "sent" not in cols:  # 1 = we gave it to the download client
         conn.execute("ALTER TABLE releases ADD COLUMN sent INTEGER NOT NULL DEFAULT 0")
-    for guid, name, nfo, res in conn.execute("SELECT guid, name, nfo, resolution FROM releases").fetchall():
-        best = resolution(name, nfo)  # every start: name-reading or NFO-reading fixes apply to stored releases
-        if best != res:
-            conn.execute("UPDATE releases SET resolution = ? WHERE guid = ?", (best, guid))
+    _read_again(conn)
     if "error" not in {r["name"] for r in conn.execute("PRAGMA table_info(grabs)")}:  # why its episodes could not be put in place
         conn.execute("ALTER TABLE grabs ADD COLUMN error TEXT")
     tcols = {r["name"] for r in conn.execute("PRAGMA table_info(titles)")}
@@ -135,6 +135,20 @@ def _migrate(conn) -> None:
         if col not in tcols:
             conn.execute(f"ALTER TABLE titles ADD COLUMN {col} {sqltype}")
     conn.commit()
+
+
+def _read_again(conn) -> None:
+    """Fixes in reading names and NFOs apply to the stored releases too. It takes seconds, so only when that code has
+    changed since the last start."""
+    code = hashlib.sha256(b"".join(Path(m.__file__).read_bytes() for m in (arr, nfo_reader))).hexdigest()
+    row = conn.execute("SELECT value FROM settings WHERE key = 'read_by'").fetchone()
+    if row and json.loads(row[0]) == code:
+        return
+    for guid, name, nfo, *stored in conn.execute("SELECT guid, name, nfo, resolution, episodes FROM releases").fetchall():
+        now_read = [resolution(name, nfo), DERIVED["episodes"][1](name)]
+        if now_read != stored:
+            conn.execute("UPDATE releases SET resolution = ?, episodes = ? WHERE guid = ?", (*now_read, guid))
+    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('read_by', ?)", (json.dumps(code),))
 
 
 def has_release(conn, guid: str) -> bool:

@@ -224,3 +224,11 @@ def test_saving_waits_beside_the_other_requests(monkeypatch, tmp_path):
                 main.lock.release()
             return css.status_code, stuck, (await saving).status_code
     assert asyncio.run(go()) == (200, False, 303) and main.cfg.min_resolution == 720
+
+
+def test_the_pages_load_nothing_from_elsewhere(monkeypatch, tmp_path):
+    import re
+    main, c = _app(monkeypatch, tmp_path)
+    for path in ("/settings", "/login"):
+        sources = re.findall(r'<(?:script|link)[^>]*(?:src|href)="([^"?]+)', c.get(path).text)
+        assert sources and all(s.startswith("/static/") and c.get(s).status_code == 200 for s in sources), sources

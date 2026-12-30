@@ -129,6 +129,23 @@ def test_resolution_from_nfo_beats_name():
     assert db.set_nfo(conn, "g", "Video: 1920x1080") == 1080 and db.release(conn, "g")["resolution"] == 1080
 
 
+def test_stored_releases_are_read_again_only_after_a_change(monkeypatch, tmp_path):
+    from app import db
+    path = str(tmp_path / "t.db")
+    conn = db.connect(path)
+    db.add_release(conn, {"guid": "g", "title": "Show.S01E01.2160p.WEB"}, None)
+    db.set_nfo(conn, "g", "Video: 1920x1080")
+    conn.execute("UPDATE releases SET resolution = 480, episodes = 'S09'")  # as if an older version had misread it
+    conn.commit()
+    read = lambda: tuple(db.connect(path).execute("SELECT resolution, episodes FROM releases").fetchone())
+    monkeypatch.setattr(db, "resolution", lambda *a: 1 / 0)
+    assert read() == (480, "S09")  # the same code: nothing is read again
+    monkeypatch.undo()
+    conn.execute("UPDATE settings SET value = '\"older\"' WHERE key = 'read_by'")
+    conn.commit()
+    assert read() == (1080, "S01E01")
+
+
 def test_poller_fills_nfos_newest_first_and_stops_on_failure(monkeypatch, tmp_path):
     from app import config, db
     for var in config.ENV.values():

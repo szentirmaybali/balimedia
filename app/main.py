@@ -1369,16 +1369,27 @@ FOLLOW_PER_POLL = 10  # series searched for in one poll
 
 
 def due_episodes(t: dict) -> list[str]:
-    """Episodes of a followed series that aired since it is followed, and never came. Raises TmdbError."""
+    """Episodes of a followed series that never came, and aired since it is followed, or go on from the last one on the
+    disk and could not be had before it was followed: a translation often comes months after the airing. Raises TmdbError."""
     lib, today = libs[SERIES], (date.today() + timedelta(days=1)).isoformat()  # tomorrow's: time zones
     aired = [s for s in lib.seasons(t["tmdb_id"]) if s["n"] and s["date"] and s["date"] <= today]
+    with lock:
+        past, rels = db.settled(conn, t["id"]), [dict(r) for r in db.releases_of(conn, t["id"])]
+    have, fits = have_eps(t), fits_of(t)
+    last, offers = max(have, default=None), [r for r in rels if fits(r)]
+
+    def came_late(code: str) -> bool:
+        since = [r["published"] or "" for r in offers if {code, code[:3]} & set(r["episodes"].split(","))]
+        return bool(last and code > last and since and min(since) >= t["followed"])
+
     codes = []
     for s in aired:
         if s["date"] >= t["followed"] or s is aired[0]:  # the running season, and any that has started since
-            codes += [f"S{s['n']:02d}E{e['n']:02d}" for e in lib.episodes(t["tmdb_id"], s["n"]) if t["followed"] <= e["date"] <= today]
-    with lock:
-        past = db.settled(conn, t["id"])
-    return sorted(set(codes) - past - have_eps(t).keys() - coming_of(t["id"]))
+            for e in lib.episodes(t["tmdb_id"], s["n"]):
+                code = f"S{s['n']:02d}E{e['n']:02d}"
+                if e["date"] and e["date"] <= today and (e["date"] >= t["followed"] or came_late(code)):
+                    codes.append(code)
+    return sorted(set(codes) - past - have.keys() - coming_of(t["id"]))
 
 
 def check_followed() -> int:

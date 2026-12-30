@@ -41,6 +41,25 @@ def test_the_finale_out_of_the_pack(monkeypatch, tmp_path):
     assert server.on() == {E[1] + ".mkv": [E[1] + ".mkv"], FILES[PACK][0]: ["Tulsa.King.S04E03.1080p.mkv"]}
 
 
+def test_a_translation_that_comes_months_later(monkeypatch, tmp_path):
+    """The season ended before it was followed; its last translated episode only comes now, and only in the season pack."""
+    main, c, server, tid = follow(monkeypatch, tmp_path, PACK, aired=(-70, -70, -60, 5))
+    main._collection = [{"kind": "series", "ext_id": 153312, "eps": {"S04E01": 1080}, "files": []}]
+    due = lambda: main.due_episodes(main._own_show(tid))
+    offered = lambda name, day, guid: db.add_release(main.conn, dict(rel(name), guid=guid, publishDate=day), tid)
+    assert due() == []  # nowhere yet
+    offered(PACK, DAY(-1) + "T08:00:00Z", PACK + "TrackerA")
+    offered(E[1], DAY(-40) + "T08:00:00Z", "old")
+    assert due() == ["S04E03"]  # the second could be had before it was followed: that one is the user's to pick
+    main._collection[0]["eps"] = {"S04E03": 1080}
+    assert due() == []  # nothing follows what is there
+    main._collection = []
+    assert due() == []  # nothing of it is there: it is not going on from anywhere
+    main._collection = [{"kind": "series", "ext_id": 153312, "eps": {"S04E01": 1080, "S04E02": 1080}, "files": []}]
+    assert main.check_followed() == 1 and server.on() == {FILES[PACK][0]: ["Tulsa.King.S04E03.1080p.mkv"]}
+    assert main.check_followed() == 0 and len(server.items) == 1
+
+
 def test_switched_off_it_only_tells(monkeypatch, tmp_path):
     main, c, server, tid = follow(monkeypatch, tmp_path, *E)
     assert "Automatikus letöltés: ki" in c.post(f"/titles/{tid}/follow", data={"auto": 0}).text
